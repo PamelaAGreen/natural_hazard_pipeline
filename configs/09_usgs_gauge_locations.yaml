@@ -32,5 +32,8 @@ notes: >
   Geometry lives only in this config; time-series configs are tabular.
   A free USGS API key is needed for more than a few queries/hour. The key
   goes in the environment, never in this YAML.
-  Unverified on first run: whether the where-clause is applied by the server
-  or by GDAL after download, and the exact id format (expected USGS-########).
+  Confirmed on first run (Harris AOI, 158 rows): id format is
+  {agency_code}-{monitoring_location_number}, e.g. USGS-08067500 or
+  TX003-08076997; includes some non-USGS agency sites. Join on full id.
+  Filter pushdown (server vs GDAL) still unverified; output is correct
+  either way. All columns land as text; type casting happens in silver.
