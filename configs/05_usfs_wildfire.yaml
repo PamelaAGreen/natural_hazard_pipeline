@@ -1,0 +1,28 @@
+name: usfs_wildfire
+description: USFS Wildfire Risk to Communities county-level scores for the Houston metro.
+
+tool: duckdb
+
+source:
+  url: https://wildfirerisk.org/wp-content/uploads/2026/04/wrc_download_20260415.xlsx
+  sheet: Counties
+
+filter:
+  bbox: none
+  where: >
+    GEOID IN ('48201','48039','48071','48157','48167','48291','48339','48473')
+
+output:
+  dir: data/bronze
+  file: bronze_usfs_wildfire.parquet
+  format: parquet   # tabular, no geometry — joins to county polygons (config 06)
+
+crs:
+  storage: none
+  native: none
+
+notes: >
+  An Excel sheet, filtered to the 8 metro county GEOIDs. DuckDB reads
+  xlsx directly (INSTALL excel). Download the file locally first, then
+  read — simpler than fighting remote xlsx. Geometry comes from
+  06_tiger_counties; the join happens downstream, not at ingest.

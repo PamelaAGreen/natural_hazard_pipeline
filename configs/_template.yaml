@@ -1,0 +1,30 @@
+# Pipeline template. Copy me, fill me in, delete comments you don't need.
+# One file = one pipeline. If you can't describe the pipeline in this file,
+# the pipeline is too complicated.
+
+name: my_source_name              # snake_case, matches the file name
+description: One human sentence about what this data is and why we want it.
+
+tool: duckdb                      # duckdb | ogr2ogr | python (simplest that works)
+
+source:
+  url: https://example.com/data.zip
+  # layer: layer_name             # ogr2ogr only: which layer inside the file
+  # script: scripts/my_source.py  # python only: the script this config drives
+
+filter:
+  bbox: aoi                       # "aoi" reads configs/_aoi.yaml | "none" | "aoi_padded"
+  # where: "COUNTYFP = '201'"     # attribute filter, if the source supports it
+
+output:
+  dir: data/bronze
+  file: bronze_my_source.parquet  # always bronze_ prefix
+  format: geoparquet              # geoparquet | parquet (no geometry)
+
+crs:
+  storage: EPSG:4326              # what we standardize on later, NOT at ingest
+  native: EPSG:4326               # what the source actually ships in — record it
+
+notes: >
+  Anything a human needs to know in six months: quirks, update cadence,
+  why a filter looks weird, what broke last time.

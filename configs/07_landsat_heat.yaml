@@ -1,0 +1,29 @@
+name: landsat_heat
+description: Summer 2024 surface temperature for Houston from Landsat, via STAC.
+
+tool: python
+
+source:
+  script: scripts/07-heat-severity.py
+  stac_api: https://planetarycomputer.microsoft.com/api/stac/v1
+  collection: landsat-c2-l2
+  asset: lwir11
+
+filter:
+  bbox: aoi                     # used for both the STAC search and the clip
+  datetime: 2024-06-01/2024-09-30
+  max_cloud: 10                 # percent
+
+output:
+  dir: data/bronze/rasters
+  file: bronze_heat_severity.tif
+  format: cog
+
+crs:
+  storage: native
+  native: UTM (varies by scene)
+
+notes: >
+  One of two pipelines that genuinely needs Python (STAC search + clip).
+  The script reads this config; the config still owns every parameter.
+  Not needed until week 9 — skip it happily until then.

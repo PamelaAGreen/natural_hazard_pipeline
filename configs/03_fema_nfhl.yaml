@@ -1,0 +1,25 @@
+name: fema_nfhl
+description: FEMA flood hazard zones for Harris County (the NFHL product).
+
+tool: ogr2ogr
+
+source:
+  url: https://msc.fema.gov/portal/downloadProduct?productID=NFHL_48201C
+  layer: S_Fld_Haz_Ar
+
+filter:
+  bbox: none   # product is keyed to FIPS 48201 (Harris County) at the source
+
+output:
+  dir: data/bronze
+  file: bronze_fema_nfhl.parquet
+  format: geoparquet
+
+crs:
+  storage: EPSG:4326
+  native: EPSG:4326
+
+notes: >
+  Ships as a zipped geodatabase; we take one layer (S_Fld_Haz_Ar, the
+  flood hazard areas). FEMA's download endpoint can be moody — cache a
+  copy after the first successful pull. Used in week 8's big join.

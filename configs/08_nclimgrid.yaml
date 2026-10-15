@@ -1,0 +1,28 @@
+name: nclimgrid
+description: 30 years of monthly max temperature and precipitation for the Houston area, from NOAA.
+
+tool: python
+
+source:
+  script: scripts/nclimgrid.py
+  urls:
+    - https://www.ncei.noaa.gov/data/nclimgrid-monthly/access/nclimgrid_tmax.nc
+    - https://www.ncei.noaa.gov/data/nclimgrid-monthly/access/nclimgrid_prcp.nc
+
+filter:
+  bbox: aoi_padded   # coarse ~5km grid; padding keeps edge footprints covered
+  years: 30          # most recent 30 years of months
+
+output:
+  dir: data/bronze/rasters
+  file: bronze_nclimgrid.zarr
+  format: zarr
+
+crs:
+  storage: EPSG:4326
+  native: EPSG:4326
+
+notes: >
+  The other genuinely-Python pipeline: NetCDF in, subset, Zarr out.
+  Chunks: all of time, small spatial windows (that's our access pattern
+  in week 9's zonal stats). Not needed until week 9.

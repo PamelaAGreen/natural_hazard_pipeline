@@ -1,0 +1,29 @@
+name: hcad_parcels
+description: Harris County parcels from HCAD, our ownership and value spine.
+
+tool: ogr2ogr
+
+source:
+  url: https://download.hcad.org/data/GIS/Parcels.zip
+  gdb_path: Parcels/Parcels.gdb   # the zip holds a File Geodatabase at this path, not a shapefile at the root
+  layer: Parcels
+
+filter:
+  bbox: none   # county-scoped at the source already
+
+output:
+  dir: data/bronze
+  file: bronze_hcad_parcels.parquet
+  format: geoparquet
+
+crs:
+  storage: EPSG:4326
+  native: EPSG:2278   # Texas South Central, US survey feet. Land it as-is (rule 4).
+
+notes: >
+  Not a shapefile — it's a File Geodatabase (Parcels/Parcels.gdb) zipped up.
+  HCAD's server also mishandles HTTP range requests on this file, so
+  /vsicurl/ streaming into vsizip fails to find the zip's central directory;
+  download the zip locally first, then run ogr2ogr against
+  /vsizip/{local_path}/Parcels/Parcels.gdb with layer Parcels. Expect
+  roughly 1-2M rows. If the download is slow, that's HCAD, not you.

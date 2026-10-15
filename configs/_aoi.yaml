@@ -1,0 +1,17 @@
+# The area of interest. Defined here and NOWHERE else.
+# Harris County, Texas. EPSG:4326. (west, south, east, north)
+
+name: harris_county
+crs: EPSG:4326
+west: -95.96
+south: 29.49
+east: -94.91
+north: 30.17
+
+# Padded box for coarse rasters (~5km grids) so edge pixels are covered.
+# pad = 0.1 degrees on every side.
+padded:
+  west: -96.06
+  south: 29.39
+  east: -94.81
+  north: 30.27

@@ -1,0 +1,23 @@
+name: overture_buildings
+description: Building footprints for Harris County from the Overture 2026-08-19 release.
+
+tool: duckdb
+
+source:
+  url: s3://overturemaps-us-west-2/release/2026-08-19.0/theme=buildings/type=building/*
+
+filter:
+  bbox: aoi   # pushed down via Overture's bbox struct; only Houston crosses the wire
+
+output:
+  dir: data/bronze
+  file: bronze_overture_buildings.parquet
+  format: geoparquet
+
+crs:
+  storage: EPSG:4326
+  native: EPSG:4326
+
+notes: >
+  Pin the release date in the URL on purpose. Overture releases monthly;
+  we upgrade deliberately, not accidentally. Expect roughly 1.5-3M rows.

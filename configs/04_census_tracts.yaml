@@ -1,0 +1,26 @@
+name: census_tracts
+description: 2020 census tracts for Harris County, our aggregation geography.
+
+tool: ogr2ogr
+
+source:
+  url: https://www2.census.gov/geo/tiger/TIGER2020/TRACT/tl_2020_48_tract.zip
+  layer: tl_2020_48_tract
+
+filter:
+  bbox: none
+  where: "COUNTYFP = '201'"   # attribute filter beats bbox here: exact county match
+
+output:
+  dir: data/bronze
+  file: bronze_census_tracts.parquet
+  format: geoparquet
+
+crs:
+  storage: EPSG:4326
+  native: EPSG:4269   # NAD83. Land raw; we standardize later.
+
+notes: >
+  The file is all of Texas; the where-clause takes just Harris County.
+  A bbox would clip neighbors' tracts at the county line — the attribute
+  filter is the right tool. Good teaching moment.

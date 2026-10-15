@@ -1,0 +1,25 @@
+name: tiger_counties
+description: County polygons for the 8 metro counties, geometry for the wildfire join.
+
+tool: ogr2ogr
+
+source:
+  url: https://www2.census.gov/geo/tiger/TIGER2020/COUNTY/tl_2020_us_county.zip
+  layer: tl_2020_us_county
+
+filter:
+  bbox: none
+  where: "GEOID IN ('48201','48039','48071','48157','48167','48291','48339','48473')"
+
+output:
+  dir: data/bronze
+  file: bronze_tiger_counties.parquet
+  format: geoparquet
+
+crs:
+  storage: EPSG:4326
+  native: EPSG:4269
+
+notes: >
+  Eight rows. Smallest pipeline in the project — same pattern as the
+  biggest one, which is the point. Pairs with 05_usfs_wildfire.
