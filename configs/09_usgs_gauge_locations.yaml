@@ -1,0 +1,36 @@
+name: usgs_gauge_locations
+description: USGS stream monitoring-location points (one row per site) in the AOI, the geometry spine for gauge time series.
+
+tool: ogr2ogr
+
+source:
+  url: https://api.waterdata.usgs.gov/ogcapi/v1   # OGC API - Features; ogr2ogr opens it as OAPIF:https://api.waterdata.usgs.gov/ogcapi/v1
+  layer: monitoring-locations
+
+filter:
+  bbox: aoi                         # reads configs/_aoi.yaml; the API accepts bbox server-side
+  where: "site_type_code = 'ST'"    # stream sites only
+
+output:
+  dir: data/bronze
+  file: bronze_usgs_gauge_locations.parquet
+  format: geoparquet
+
+crs:
+  storage: EPSG:4326
+  native: EPSG:4326   # API serves OGC CRS84 (WGS84 lon/lat). Per-row original_horizontal_datum (NAD83/NAD27) records the survey datum. Land as-is (rule 4).
+
+notes: >
+  Replaces the old dataretrieval.nwis / waterservices.usgs.gov source,
+  which USGS retires Nov 2026 to Feb 2027. Use the v1 API, not v0.
+  Follows the AOI, not a state name, so it moves with _aoi.yaml. The bbox
+  also catches gauges just outside the county/state line; that's acceptable
+  at bronze, and clipping happens downstream if wanted.
+  This is ALL stream sites in the AOI, not just gauges with discharge (00060)
+  or gauge-height (00065) records. Narrowing happens downstream by joining
+  to a separate time-series config on id = monitoring_location_id.
+  Geometry lives only in this config; time-series configs are tabular.
+  A free USGS API key is needed for more than a few queries/hour. The key
+  goes in the environment, never in this YAML.
+  Unverified on first run: whether the where-clause is applied by the server
+  or by GDAL after download, and the exact id format (expected USGS-########).
