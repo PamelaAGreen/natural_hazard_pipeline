@@ -1,0 +1,39 @@
+name: usgs_gauge_timeseries
+description: USGS time-series metadata for discharge and gauge height at stream gauges in the AOI; tabular, joins to 09 for geometry.
+
+tool: ogr2ogr
+
+source:
+  url: https://api.waterdata.usgs.gov/ogcapi/v1   # OGC API - Features; ogr2ogr opens it as OAPIF:https://api.waterdata.usgs.gov/ogcapi/v1
+  layer: time-series-metadata
+
+filter:
+  bbox: aoi                                      # reads configs/_aoi.yaml; same as 09_usgs_gauge_locations
+  where: "parameter_code IN ('00060','00065')"   # discharge, gauge height
+
+output:
+  dir: data/bronze
+  file: bronze_usgs_gauge_timeseries.parquet
+  format: parquet   # tabular, no geometry — points live in 09_usgs_gauge_locations
+
+crs:
+  storage: none
+  native: none   # API serves CRS84 points, but geometry is dropped at landing (-nlt NONE)
+
+notes: >
+  One row per time series (a single parameter + statistic at one site),
+  so a site can have several rows. Not aggregated here; that's silver.
+  00060 = discharge (cfs), 00065 = gauge height (ft). All statistic_id
+  values kept at bronze.
+  Joins to 09_usgs_gauge_locations on monitoring_location_id = id. Use the
+  full agency-prefixed id (e.g. USGS-08067500, TX003-08076997).
+  No site_type field in this collection; the join to 09 limits results
+  to stream sites.
+  Replaces the old dataretrieval seriesCatalogOutput. In v1, begin/end are
+  UTC datetimes with time zone. Use v1, not v0.
+  Geometry is dropped at landing (ogr2ogr -nlt NONE) because the points
+  already exist in 09; the run step must add that flag.
+  The IN filter may be applied by GDAL after download rather than by the
+  server; output is correct either way.
+  A free USGS API key is needed for more than a few queries/hour. The key
+  goes in the environment, never in this YAML.
