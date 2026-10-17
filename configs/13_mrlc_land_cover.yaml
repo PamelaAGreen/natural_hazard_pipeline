@@ -49,3 +49,8 @@ notes: >
   is requester-pays and needs AWS credentials, so it isn't used here.
   01-run-a-pipeline has no gdal_translate template; the run command is
   built from this config by hand.
+  Run checklist (all must pass before deleting the ZIP): (1) output
+  extent, converted back to lon/lat, covers the _aoi.yaml bbox, which
+  proves the -projwin_srs axis order is right; (2) the .tif.aux.xml
+  sidecar exists and lists 16 classes; (3) nodata is 250; (4) the color
+  table is present.
