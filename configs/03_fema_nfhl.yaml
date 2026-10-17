@@ -5,6 +5,7 @@ tool: ogr2ogr
 
 source:
   url: https://msc.fema.gov/portal/downloadProduct?productID=NFHL_48201C
+  shp_path: S_FLD_HAZ_AR.shp   # path inside the zip (from unzip -l): shapefiles at the zip root, no .gdb
   layer: S_Fld_Haz_Ar
 
 filter:
