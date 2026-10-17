@@ -1,0 +1,44 @@
+name: usgs_wbd_huc12
+description: USGS Watershed Boundary Dataset 12-digit HUs (subwatersheds) intersecting the AOI, as full un-clipped polygons.
+
+tool: ogr2ogr
+
+source:
+  url: https://hydro.nationalmap.gov/arcgis/rest/services/wbd/MapServer/6/query   # layer 6 = "12-digit HU (Subwatershed)", confirmed 2026-10-17; no API key
+  # Read with the ESRIJSON driver: ogr2ogr input is "ESRIJSON:<url>?<params>".
+  # Query params built at run time from filter.bbox:
+  #   where=1=1&geometry=W,S,E,N&geometryType=esriGeometryEnvelope&inSR=4326
+  #   &spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=*&f=json
+  # f=json (Esri JSON), not f=geojson. Envelope goes in the URL, not -spat.
+
+filter:
+  bbox: aoi          # reads configs/_aoi.yaml; passed to the service as the envelope W,S,E,N
+
+output:
+  dir: data/bronze
+  file: bronze_usgs_wbd_huc12.parquet
+  format: geoparquet
+
+crs:
+  storage: EPSG:4326
+  native: EPSG:4326   # what we receive (outSR=4326); no -t_srs at ingest
+
+notes: >
+  Intersects returns every HUC12 that touches the AOI as its full,
+  un-clipped polygon. HUC12s on the AOI edge extend past it on purpose
+  (full watersheds). No clipping.
+  huc12 must stay text, not a number. Leading zeros matter (RI HUCs start
+  with 01). The service sends it as String(12); keep it that way downstream.
+  Keep all 21 WBD fields as returned. The old RI script selected by the
+  states field; the bbox envelope replaces that here.
+  The service stores geometry in Web Mercator (EPSG:3857, wkid 102100).
+  outSR=4326 has the server reproject before sending, so we receive 4326.
+  shape_Length and shape_Area are computed in that 3857 storage CRS, so
+  they are inflated, not true values. Checked 2026-10-17 on three AOI
+  HUC12s: shape_Area / 1e6 was about 1.325x areasqkm, which matches
+  Mercator area scale at about 30N. Use areasqkm/areaacres for area, or
+  recompute in silver; don't trust shape_Length either.
+  Probe (2026-10-17, full AOI): 83 features, one HTTP request, no paging.
+  maxRecordCount is 2000 and the layer supports pagination. GDAL pages
+  automatically if the result exceeds that, but its docs advise adding
+  &orderByFields=objectid+ASC for reliable paging. Not needed at this size.
