@@ -1,0 +1,51 @@
+name: mrlc_land_cover
+description: MRLC Annual NLCD land cover (30 m class codes) windowed to the AOI, one COG per year.
+
+tool: gdal_translate
+
+source:
+  url: https://www.mrlc.gov/downloads/sciweb1/shared/mrlc/data-bundles/Annual_NLCD_LndCov_{year}_CU_C1V2.zip   # CONUS bundle, ~1.46 GB for 2025; no API key
+  member: Annual_NLCD_LndCov_{year}_CU_C1V2.tif   # the GeoTIFF inside the ZIP; .tif.aux.xml (class legend RAT) sits beside it
+  # Three-step run: curl --fail the ZIP to data/_tmp/Annual_NLCD_LndCov_{year}_CU_C1V2.zip,
+  # gdal_translate from /vsizip/<local zip>/<member>, then delete the ZIP (see notes).
+
+filter:
+  bbox: aoi          # reads configs/_aoi.yaml; applied as -projwin W N E S with -projwin_srs EPSG:4326
+  year: 2025         # single year; change this line for another year
+
+output:
+  dir: data/bronze/rasters
+  file: bronze_mrlc_land_cover_{year}.tif
+  format: cog        # gdal_translate -of COG -co RESAMPLING=NEAREST -co COMPRESS=DEFLATE
+
+crs:
+  storage: native
+  native: "+proj=aea +lat_0=23 +lon_0=-96 +lat_1=29.5 +lat_2=45.5 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs"   # NOT EPSG:5070 (that is NAD83); no -t_srs
+
+notes: >
+  Collection 1 Version 2 (C1V2) is the current Annual NLCD collection and
+  the only one on mrlc.gov. It covers 1985-2025 (checked 2026-10-17).
+  Native CRS is a custom Albers Equal Area on the WGS84 datum, named
+  "AEA WGS84" in the WKT. It is NOT EPSG:5070, which uses NAD83, and
+  gdalsrsinfo finds no EPSG match. Record and keep it as-is in bronze.
+  Land cover is categorical (class codes). Never resample with
+  bilinear/cubic; if resampling is ever needed later, use nearest. The COG
+  overviews are built with -co RESAMPLING=NEAREST for the same reason.
+  Keep nodata (250), the color table (in the .tif), and the class legend
+  (16-class RAT, written to the .tif.aux.xml sidecar). The .tif and its
+  .tif.aux.xml must stay together; moving or copying only the .tif loses
+  the class names.
+  The window is the AOI bbox reprojected to Albers, so it will be a little
+  larger than the lon/lat box. That's expected. Window only, no clip to a
+  boundary polygon.
+  Source probe (2025, gdalinfo on the remote ZIP member): 30 m pixels,
+  Byte, Palette, 512x512 tiles, LAYOUT=COG, DEFLATE, 6 overview levels.
+  Why download instead of reading the remote ZIP: inside the ZIP the .tif
+  is deflated, not stored, so /vsizip//vsicurl/ cannot seek to the window
+  and would stream about 1.2 GB on every run. Download once to data/_tmp/,
+  window from the local ZIP, and delete the ZIP only after the output COG
+  is confirmed. data/ is gitignored.
+  Cloud COG alternative: the USGS S3 bucket (s3://usgs-landcover/annual-nlcd/)
+  is requester-pays and needs AWS credentials, so it isn't used here.
+  01-run-a-pipeline has no gdal_translate template; the run command is
+  built from this config by hand.
