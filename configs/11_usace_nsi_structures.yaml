@@ -31,7 +31,10 @@ notes: >
   val_struct and val_cont (with underscores) are USACE modeled estimates,
   not assessed or market values.
   Coverage can be thinner in rural or wooded areas.
-  firmzone is often null; check its null rate after the first run.
+  firmzone has 0% nulls in the AOI, but 0.22% are empty strings and
+  0.24% are 'AREA NOT INCLUDED'. Treat '' as missing in silver.
+  'AREA NOT INCLUDED' likely means outside FEMA's mapped area, so it's a
+  real category, not missing. Decide how to handle it in silver.
   Run in two steps. (1) Under set -o pipefail, curl --fail downloads the
   fmt=fs response to data/_tmp/usace_nsi_structures.geojsonl. (2) ogr2ogr
   reads it as GeoJSONSeq:<that file> and writes the bronze GeoParquet with
@@ -43,8 +46,9 @@ notes: >
   with GDAL 3.12.4).
   fmt=fs with bbox was tested on a downtown Houston box of about
   1 km x 0.8 km: 285 features, the same as fmt=fc.
-  Size: the full AOI is estimated (not measured) at over 1M structures,
-  and the temp .geojsonl will probably be over 1 GB. Expect a long download
-  and a possible server timeout.
+  Size (measured, first run 2026-10-17): 1,948,768 structures. The temp
+  .geojsonl was 1,746,346,076 bytes (1.6 GB), downloaded in a single
+  request in about 161 s with no timeout. The bronze GeoParquet (zstd) is
+  204,358,790 bytes (195 MB).
   Docs list no rate limits and advise downloading once and storing locally
   rather than calling the API repeatedly.
