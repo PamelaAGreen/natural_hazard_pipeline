@@ -18,10 +18,10 @@ output:
 
 crs:
   storage: EPSG:4326
-  native: EPSG:4326
+  native: EPSG:4269   # NAD83, confirmed from the 2026-05-17 shapefile
 
 notes: >
-  Ships as a zipped geodatabase; we take one layer (S_Fld_Haz_Ar, the
+  Ships as zipped shapefiles; we take one layer (S_Fld_Haz_Ar, the
   flood hazard areas). FEMA's download endpoint can be moody — cache a
   copy after the first successful pull. Used in week 8's big join.
   First run of the 2026-05-17 release (48201C_20260517.zip, run 2026-10-17):
