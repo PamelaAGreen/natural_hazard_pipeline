@@ -30,3 +30,8 @@ notes: >
   ZIP layout changed in the 2026-10-05 release: the .gdb moved from
   Parcels/Parcels.gdb to the zip root. If ogr2ogr can't open the
   datasource, run unzip -l on the ZIP to check the path first.
+  First run of the 2026-10-05 release (run 2026-10-17): 1,546,850 rows
+  (+2 vs the previous file), 277,411,154 bytes. Same 23 columns and types,
+  EPSG:2278, 3D MultiPolygon. The geometry column is named Shape, not
+  geometry. ogr2ogr warns "organizePolygons() received an unexpected
+  geometry", but every output row is still MULTIPOLYGON.
