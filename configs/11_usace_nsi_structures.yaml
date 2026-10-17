@@ -1,0 +1,43 @@
+name: usace_nsi_structures
+description: USACE National Structure Inventory points (one per structure) with occupancy, modeled values, and population fields for the AOI.
+
+tool: ogr2ogr
+
+source:
+  url: https://nsi.sec.usace.army.mil/nsiapi/structures   # GeoJSON over HTTP; no API key
+  # Query params built at run time from filter.bbox:
+  #   bbox=<closed ring of lon,lat pairs: W,S,E,S,E,N,W,N,W,S>  &fmt=fc
+  # Docs: https://www.hec.usace.army.mil/confluence/nsi/technicalreferences/latest/api-reference-guide
+
+filter:
+  bbox: aoi          # reads configs/_aoi.yaml; passed to the API as the bbox ring, not as ogr2ogr -spat
+
+output:
+  dir: data/bronze
+  file: bronze_usace_nsi_structures.parquet
+  format: geoparquet
+
+crs:
+  storage: EPSG:4326
+  native: EPSG:4326   # confirmed by probe; no -t_srs at ingest
+
+notes: >
+  The API's bbox is a closed polygon ring of lon,lat pairs (first point
+  repeated last), not a 4-number box. The run step builds it from _aoi.yaml.
+  One bbox request covers the whole AOI; no per-county FIPS loop.
+  Keep all 42 NSI fields as returned, with no drops or filters.
+  val_struct and val_cont (with underscores) are USACE modeled estimates,
+  not assessed or market values.
+  Coverage can be thinner in rural or wooded areas.
+  firmzone is often null; check its null rate after the first run.
+  Size: a downtown Houston test box of about 1 km x 0.8 km returned 285
+  structures. The full AOI is estimated (not measured) at over 1M. With
+  fmt=fc that is a single GeoJSON response, probably over 1 GB, which GDAL
+  reads into memory before parsing. Expect a long download and a possible
+  server timeout.
+  If it times out, the docs also list fmt=fs (feature stream,
+  newline-delimited GeoJSON), which ogr2ogr can read as GeoJSONSeq. The
+  docs only show fs with a FIPS query, so test it with bbox before relying
+  on it.
+  Docs list no rate limits and advise downloading once and storing locally
+  rather than calling the API repeatedly.
