@@ -42,3 +42,5 @@ notes: >
   maxRecordCount is 2000 and the layer supports pagination. GDAL pages
   automatically if the result exceeds that, but its docs advise adding
   &orderByFields=objectid+ASC for reliable paging. Not needed at this size.
+  First run 2026-10-17: 83 rows, 375,209 bytes (zstd); geometry bbox
+  -96.085187, 29.078644 to -94.696096, 30.309712, same as the probe.
