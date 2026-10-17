@@ -24,3 +24,11 @@ notes: >
   Ships as a zipped geodatabase; we take one layer (S_Fld_Haz_Ar, the
   flood hazard areas). FEMA's download endpoint can be moody — cache a
   copy after the first successful pull. Used in week 8's big join.
+  First run of the 2026-05-17 release (48201C_20260517.zip, run 2026-10-17):
+  10,806 rows, Polygon, 21 fields, 61,521,805 bytes, byte-identical to the
+  previous bronze file. The URL redirects twice to
+  hazards.fema.gov/nfhlv2/output/County/48201C_<date>.zip and has no .zip
+  in its own path, so /vsizip//vsicurl/ fails. Download with curl -L to
+  data/_tmp/ first, then read from the local file. The ZIP holds
+  shapefiles at its root, not a geodatabase. The observed CRS is EPSG:4269
+  (NAD83).
