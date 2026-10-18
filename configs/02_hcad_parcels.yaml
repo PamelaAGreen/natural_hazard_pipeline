@@ -35,3 +35,8 @@ notes: >
   EPSG:2278, 3D MultiPolygon. The geometry column is named Shape, not
   geometry. ogr2ogr warns "organizePolygons() received an unexpected
   geometry", but every output row is still MULTIPOLYGON.
+  Silver (2026-10-18): Shape renamed to geometry in silver_hcad_parcels
+  for consistency across silver (user decision); bronze keeps Shape.
+  Shape_bbox (ogr2ogr's bbox, in feet) dropped in silver, replaced by a
+  4326 bbox; bronze keeps it. Shape_Length and Shape_Area stay in
+  EPSG:2278 US survey feet.
