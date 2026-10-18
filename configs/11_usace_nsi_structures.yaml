@@ -52,3 +52,9 @@ notes: >
   204,358,790 bytes (195 MB).
   Docs list no rate limits and advise downloading once and storing locally
   rather than calling the API repeatedly.
+  Silver (2026-10-18): geometry_bbox renamed to bbox in
+  silver_usace_nsi_structures (user decision, for consistency with other
+  silver files); values kept as ogr2ogr's float32, not rebuilt. Checked
+  first: 0 of 1,948,768 rows have a float32 bbox that excludes the point
+  (xmin > x, xmax < x, ymin > y, ymax < y all 0), so it is rounded
+  outward and safe as a prefilter. bronze keeps geometry_bbox.

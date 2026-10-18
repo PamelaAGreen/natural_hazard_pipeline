@@ -44,3 +44,9 @@ notes: >
   &orderByFields=objectid+ASC for reliable paging. Not needed at this size.
   First run 2026-10-17: 83 rows, 375,209 bytes (zstd); geometry bbox
   -96.085187, 29.078644 to -94.696096, 30.309712, same as the probe.
+  Silver (2026-10-18): geometry_bbox renamed to bbox in
+  silver_usgs_wbd_huc12 (settled 4326 rule); values kept as ogr2ogr's
+  float32, not rebuilt. Checked first: 0 of 83 rows have a float32 bbox
+  that falls short of the polygon's extent (xmin > ST_XMin, xmax <
+  ST_XMax, ymin > ST_YMin, ymax < ST_YMax all 0), so it is rounded
+  outward and safe as a prefilter. bronze keeps geometry_bbox.

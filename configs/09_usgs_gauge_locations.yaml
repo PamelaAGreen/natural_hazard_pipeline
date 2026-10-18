@@ -37,3 +37,6 @@ notes: >
   TX003-08076997; includes some non-USGS agency sites. Join on full id.
   Filter pushdown (server vs GDAL) still unverified; output is correct
   either way. All columns land as text; type casting happens in silver.
+  Silver (2026-10-18): geometry_bbox (ogr2ogr's float32 bbox) dropped in
+  silver_usgs_gauge_locations, rebuilt as a double 4326 bbox for
+  consistency with other silver files; bronze keeps it. No renames.

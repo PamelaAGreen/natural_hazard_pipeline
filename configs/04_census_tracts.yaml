@@ -24,3 +24,6 @@ notes: >
   The file is all of Texas; the where-clause takes just Harris County.
   A bbox would clip neighbors' tracts at the county line — the attribute
   filter is the right tool. Good teaching moment.
+  Silver (2026-10-18): geometry_bbox (ogr2ogr's bbox, in EPSG:4269)
+  dropped in silver_census_tracts, replaced by a 4326 bbox; bronze keeps
+  it. No renames.

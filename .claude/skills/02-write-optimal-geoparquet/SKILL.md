@@ -51,7 +51,13 @@ Already EPSG:4326 in bronze (check the config): use the simpler form —
 drop every `ST_Transform` wrapper and use `geometry` directly. Do not
 transform data that's already in the target CRS.
 
-Bronze already has a `bbox` column and needs no transform: keep it (`SELECT *`, no rebuild); a rebuilt full-precision bbox compressed ~3x worse on Overture.
+Existing bbox-style column in bronze (`bbox`, `geometry_bbox`, `Shape_bbox`, ...) — DESCRIBE first:
+- Transform needed: drop it and rebuild `bbox` in 4326 (the template as written, plus the column in `EXCLUDE`).
+- No transform: run the outward-rounding check against the geometry's extent:
+  `count(*) FILTER (WHERE b.xmin > ST_XMin(geometry) OR b.xmax < ST_XMax(geometry) OR b.ymin > ST_YMin(geometry) OR b.ymax < ST_YMax(geometry))`
+  0 rows outside -> keep the values and rename to `bbox` (`* EXCLUDE (b), b AS bbox`; no rename if already `bbox`).
+  Otherwise -> rebuild as double (`EXCLUDE (b)` + the `struct_pack` without `ST_Transform`).
+Record any drop or rename in that source's config `notes:`.
 
 Output naming: `silver_` + the source name (`bronze_hcad_parcels` →
 `silver_hcad_parcels.parquet`).
@@ -86,4 +92,6 @@ away. Something's off and the user should look.
 ## This skill never
 
 - Invents CRS codes (config or ask), changes card numbers, writes into
-  data/bronze/, drops or renames columns, or processes two files in one task
+  data/bronze/, drops or renames columns other than the bbox rule above
+  (or an explicit user decision recorded in the config), or processes two
+  files in one task

@@ -32,3 +32,6 @@ notes: >
   data/_tmp/ first, then read from the local file. The ZIP holds
   shapefiles at its root, not a geodatabase. The observed CRS is EPSG:4269
   (NAD83).
+  Silver (2026-10-18): geometry_bbox (ogr2ogr's bbox, in EPSG:4269)
+  dropped in silver_fema_nfhl, replaced by a 4326 bbox; bronze keeps it.
+  No renames.
