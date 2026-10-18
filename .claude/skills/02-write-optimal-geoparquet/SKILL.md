@@ -51,6 +51,8 @@ Already EPSG:4326 in bronze (check the config): use the simpler form —
 drop every `ST_Transform` wrapper and use `geometry` directly. Do not
 transform data that's already in the target CRS.
 
+Bronze already has a `bbox` column and needs no transform: keep it (`SELECT *`, no rebuild); a rebuilt full-precision bbox compressed ~3x worse on Overture.
+
 Output naming: `silver_` + the source name (`bronze_hcad_parcels` →
 `silver_hcad_parcels.parquet`).
 
@@ -66,14 +68,15 @@ duckdb -c "SELECT
 ls -lh data/bronze/{input_file} data/silver/{output_file}
 
 # 3. The payoff: same small-area query, both files, timed
-duckdb -c "
+# (.timer is a CLI dot command; it only works on stdin, not with -c)
+duckdb <<'EOF'
 LOAD spatial; SET enable_progress_bar=false;
 .timer on
 SELECT count(*) FROM read_parquet('data/bronze/{input_file}')
 WHERE ST_Intersects(geometry, ST_MakeEnvelope(-95.40, 29.70, -95.30, 29.80));
 SELECT count(*) FROM read_parquet('data/silver/{output_file}')
 WHERE bbox.xmin < -95.30 AND bbox.xmax > -95.40 AND bbox.ymin < 29.80 AND bbox.ymax > 29.70;
-"
+EOF
 ```
 
 Report: rows (must match), sizes, both timings. If silver isn't smaller
