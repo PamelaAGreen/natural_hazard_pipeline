@@ -121,9 +121,9 @@ nodata 250, and the 16-class legend embedded in the `.tif`. Result:
 - **zsh doesn't split variables.** An unquoted `$PW` reached
   `gdal_translate` as one argument; read each AOI value into its own
   quoted variable.
-- **Keep `.venv/`, `data/`, `.DS_Store` and `.env` out of git.** A first
-  push failed because `.venv` and `data/` were committed. If a file was
-  tracked before `.gitignore` listed it, `git rm --cached` untracks it.
+- **Keep `data/`, `.DS_Store` and `.vscode` out of git.** A first
+  push failed because `.venv` (later deleted) and `data/` were committed. 
+  If a file was tracked before `.gitignore` listed it, `git rm --cached` untracks it.
 
 ## Not done here
 
