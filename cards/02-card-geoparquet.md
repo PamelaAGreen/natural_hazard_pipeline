@@ -10,12 +10,14 @@ The decisions, in order, with starting values. No hard rules exist; these are te
 * **BBox column:** yes, include it.
 * **Row groups:** start at 100,000 and adjust by data complexity (points vs. polygons).
 * **CRS:** unify to one for the silver layer; default EPSG:4326 for ease. Transform for distance math later, in a compute step, never stored.
-  * Silver CRS: `EPSG:4326`. Changing it means rebuilding every silver file and refreshing every lake table.
-  * Measurement CRS: set as `measure_crs` in `configs/_aoi.yaml`, because it depends on the area.
+  * Silver CRS: set as `silver_crs` in `configs/_aoi.yaml`. Changing it means rebuilding every silver file and refreshing every lake table.
+  * Measurement CRS: set as `measure_crs` in `configs/_aoi.yaml`, used for area and distance calculations.
 
 ## Verify, don't trust
 
-An optimal file proves itself: fewer row groups touched on a bbox query, smaller on disk, bbox covering column present in the metadata. The skill's verify block checks all three.
+An optimal file proves itself: the same rows as bronze, smaller on disk, and faster on a windowed (bbox) query. The skill's verify block checks all three: row counts, file sizes, and a timed windowed query on bronze and silver.
+
+Small files (a few thousand rows or less) often won't get smaller or measurably faster, and that's expected. The gains show up on large layers.
 
 ## Go deeper
 
