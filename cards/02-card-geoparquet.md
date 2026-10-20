@@ -10,6 +10,8 @@ The decisions, in order, with starting values. No hard rules exist; these are te
 * **BBox column:** yes, include it.
 * **Row groups:** start at 100,000 and adjust by data complexity (points vs. polygons).
 * **CRS:** unify to one for the silver layer; default EPSG:4326 for ease. Transform for distance math later, in a compute step, never stored.
+  * Silver CRS: `EPSG:4326`. Changing it means rebuilding every silver file and refreshing every lake table.
+  * Measurement CRS: set as `measure_crs` in `configs/_aoi.yaml`, because it depends on the area.
 
 ## Verify, don't trust
 
