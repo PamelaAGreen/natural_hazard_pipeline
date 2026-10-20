@@ -1,0 +1,22 @@
+#!/bin/sh
+# run_nightly.sh — the whole pipeline, in order, loudly.
+# Schedule: cron runs in this machine's LOCAL time. "0 1 * * *" = 1:00 AM
+# local (TZ printed in the log header). A server running UTC would fire at 1:00 UTC.
+set -e
+cd "$(dirname "$0")"
+mkdir -p logs
+LOG="logs/run_$(date +%Y%m%d_%H%M).log"
+
+{
+  echo "=== nightly run started $(date) ==="
+  ./ingest.sh &&
+  ./optimize.sh &&
+  ./checks.sh &&
+  ./refresh_lake.sh &&
+  echo "=== finished OK $(date) ==="
+} >> "$LOG" 2>&1 || {
+  echo "=== FAILED $(date) — see above ===" >> "$LOG"
+  touch logs/LAST_RUN_FAILED
+  exit 1
+}
+rm -f logs/LAST_RUN_FAILED
