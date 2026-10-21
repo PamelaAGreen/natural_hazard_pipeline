@@ -1,0 +1,124 @@
+# 03 — Build the Data Lake
+
+Put a catalog over the silver layer, so every table has a name, every
+change is a recorded commit, and any mistake can be undone. Builds on
+the DuckLake kit from Matt Forrest's SpatialLab, adapted to my eight
+silver layers. Matt's original kit is kept unedited for reference.
+
+## What a data lake and a catalog are
+
+- **Data lake:** data stored as open files (here, Parquet) and queried
+  directly, without a database server.
+- **Table:** a named dataset with a fixed set of columns. Each silver
+  file is effectively a table, but on its own it has no name, no
+  version history, and no protection from a half-written update.
+- **Catalog (DuckLake):** a small database that tracks the tables: their
+  names, which Parquet files hold their data, their schemas, and every
+  change as a **snapshot**. That gives you names
+  (`lake.silver_hcad_parcels` instead of a file path), **atomic commits**
+  (a change completes fully or not at all), and **time travel** (query
+  or restore any earlier snapshot).
+
+Rasters (the NLCD land cover COG) stay as files. Catalogs manage tables,
+and rasters are grids, not tables.
+
+## Layout
+
+```
+data/catalog/groundwork.ducklake   ← the catalog: names, schemas, snapshots
+data/lake/                         ← Parquet files DuckLake manages
+data/silver/                       ← unchanged; the pipeline's build output
+```
+
+DuckLake **copies** the silver data into `data/lake/`, so the lake is a
+second, managed copy (about 700 MB here). Everything downstream reads
+the lake by name; the silver files remain what the pipeline produces.
+Both `data/catalog/` and `data/lake/` are covered by `.gitignore`.
+
+## What's in here
+
+```
+03-build-datalake/
+├── README.md                        ← this overview, decisions, results
+└── 03-build-datalake-runbook.md     ← the prompts, in order
+```
+
+Used by this step (elsewhere in the repo):
+
+- `.claude/skills/03-set-up-ducklake/`, `03-refresh-a-table/`,
+  `03-time-travel/`: the agent skills
+- `scripts/build_datalake.sh`: the same steps without the agent (setup,
+  refresh, history, rollback)
+- `scripts/lake_ui.sh`: opens the DuckDB UI with the lake attached
+- `scripts/lake.sh`: opens a terminal DuckDB session with the lake attached
+- `configs/_aoi.yaml`: `silver_crs` and `measure_crs`, read by both lake
+  scripts
+
+## Tables
+
+The eight silver vector layers, registered under their file names:
+`silver_overture_buildings`, `silver_hcad_parcels`, `silver_fema_nfhl`,
+`silver_census_tracts`, `silver_tiger_counties`,
+`silver_usgs_gauge_locations`, `silver_usace_nsi_structures`,
+`silver_usgs_wbd_huc12`.
+
+## Decisions
+
+**CRS settings live in `configs/_aoi.yaml`.** `silver_crs` is the CRS
+every silver file and lake table is stored in (EPSG:4326), and
+`measure_crs` is the CRS for area and distance calculations (EPSG:5070,
+equal-area, valid across the continental US). The card, the skills,
+`CLAUDE.md` and the scripts all point to these two keys, so changing a
+CRS is a one-line edit. Areas are always computed by transforming inside
+the query, never by storing transformed geometry.
+
+**Lake tables don't carry the geometry's CRS.** The silver files are
+tagged `OGC:CRS84`, but the tag is lost when the data is copied into the
+lake. So `ST_Transform` on a lake table needs the source CRS given
+explicitly (`silver_crs`), or it fails with *"Source geometry must have a
+coordinate reference system"*. Any other tool reading the lake will hit
+the same thing.
+
+## Results
+
+Prompt 2, queried by table name only:
+
+| Question | Answer |
+|---|---:|
+| Buildings (`lake.silver_overture_buildings`) | 1,985,637 |
+| Parcels (`lake.silver_hcad_parcels`) | 1,546,850 |
+| Zone X area (minimal flood hazard) | 3,506 km² |
+| Zone AE area (1% annual chance) | 1,019 km² |
+
+The break-and-recover drill, as recorded in the lake's history:
+
+| Snapshot | What happened |
+|---:|---|
+| 0 | Catalog created |
+| 1–8 | The eight silver layers registered |
+| 9 | Tracts refreshed with identical data (the drill) |
+| 10 | Tracts refreshed from a broken 10-row file |
+| 11 | Rollback: snapshot 9's contents restored as a new commit |
+
+The rollback didn't rewrite history: snapshot 10, the mistake, is still
+on record and can still be queried.
+
+## Lessons
+
+- **A catalog protects how data is written, not whether it's right.** The
+  10-row load was a perfectly valid commit. Catching it took the row-count
+  check in the refresh report, and fixing it took time travel.
+- **Rebuilding the same bronze gives the same silver file,** byte for byte.
+  A refresh then changes nothing, so the refresh skill stops unless told
+  it's a drill.
+- **One writer at a time.** While the DuckDB UI has the lake open, any
+  other write fails with *"Could not set lock on file"*. Close the UI
+  before refreshing or rolling back.
+- **The UI uses its own connection.** `SET VARIABLE` values from the
+  launch command never reach it; `lake_ui.sh` defines macros
+  (`silver_crs()`, `measure_crs()`) instead, which every connection sees.
+- **The UI extension needs a one-time install** (`INSTALL ui;`), and this
+  DuckDB build doesn't auto-load it: launch with `LOAD ui; ...;
+  CALL start_ui();` rather than the `-ui` flag.
+- **After a rollback, rebuild the silver file.** The rollback fixes the lake
+  table only; the broken file on disk stays until it's rebuilt from bronze.

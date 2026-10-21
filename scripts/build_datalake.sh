@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# build_datalake.sh
+# ==================
+# Build and manage the DuckLake catalog over the silver vector layers.
+# Script version of the 03-set-up-ducklake, 03-refresh-a-table and
+# 03-time-travel skills, for running without the agent.
+#
+# Usage (run from the repo root, with duckdb on your PATH):
+#
+#   scripts/build_datalake.sh setup
+#       Create the catalog and register every data/silver/silver_*.parquet
+#       file as a table with the same name. Runs once; stops if the
+#       catalog already exists.
+#
+#   scripts/build_datalake.sh refresh <table>
+#       Reload one table from its silver file in a single commit, and
+#       report rows before, rows after and the new snapshot.
+#
+#   scripts/build_datalake.sh history
+#       List every snapshot in the lake.
+#
+#   scripts/build_datalake.sh rollback <table> <snapshot>
+#       Restore a table to its contents at an earlier snapshot. This adds
+#       a new commit; nothing in the history is rewritten.
+#
+# Examples:
+#   scripts/build_datalake.sh setup
+#   scripts/build_datalake.sh refresh silver_census_tracts
+#   scripts/build_datalake.sh rollback silver_census_tracts 9
+#
+# Only one program can write to the catalog at a time. Close the DuckDB
+# UI (lake_ui.sh) and any lake.sh session before running this script.
+#
+# Rasters (COG, Zarr) are not registered: catalogs manage tables, and
+# rasters stay as files.
+
+set -euo pipefail
+
+CATALOG="data/catalog/groundwork.ducklake"
+LAKE_DATA="data/lake/"
+SILVER_DIR="data/silver"
+
+usage() {
+  sed -n '8,29p' "$0" >&2   # print the Usage section from the header above
+  exit 1
+}
+
+# Run SQL with the lake attached
+lake_sql() {
+  duckdb -c "LOAD ducklake; LOAD spatial;
+ATTACH 'ducklake:${CATALOG}' AS lake (DATA_PATH '${LAKE_DATA}');
+$1"
+}
+
+# Same, but print a single value with no table formatting
+lake_value() {
+  duckdb -noheader -list -c "LOAD ducklake; LOAD spatial;
+ATTACH 'ducklake:${CATALOG}' AS lake (DATA_PATH '${LAKE_DATA}');
+$1"
+}
+
+# Table names must be plain names (letters, numbers, underscores)
+check_name() {
+  [[ "$1" =~ ^[a-z0-9_]+$ ]] || { echo "Not a valid table name: $1" >&2; exit 1; }
+}
+
+[[ $# -ge 1 ]] || usage
+COMMAND="$1"
+
+case "$COMMAND" in
+
+  setup)
+    if [[ -e "$CATALOG" ]]; then
+      echo "Catalog already exists: $CATALOG" >&2
+      echo "Use 'refresh <table>' to reload a table instead." >&2
+      exit 1
+    fi
+    shopt -s nullglob
+    FILES=("$SILVER_DIR"/silver_*.parquet)
+    [[ ${#FILES[@]} -gt 0 ]] || { echo "No silver_*.parquet files in $SILVER_DIR" >&2; exit 1; }
+
+    mkdir -p "$(dirname "$CATALOG")" "$LAKE_DATA"
+
+    # One CREATE TABLE per silver file; table name = file name minus .parquet
+    SQL=""
+    for f in "${FILES[@]}"; do
+      name=$(basename "$f" .parquet)
+      check_name "$name"
+      echo "Registering $name"
+      SQL+="CREATE TABLE lake.${name} AS SELECT * FROM read_parquet('${f}');"$'\n'
+    done
+    lake_sql "$SQL"
+
+    echo
+    echo "== Row counts: silver file vs lake table (must match) =="
+    for f in "${FILES[@]}"; do
+      name=$(basename "$f" .parquet)
+      file_rows=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('${f}');")
+      lake_rows=$(lake_value "SELECT count(*) FROM lake.${name};")
+      printf "%-32s file=%-10s lake=%s\n" "$name" "$file_rows" "$lake_rows"
+    done
+    echo
+    lake_sql "SELECT snapshot_id, snapshot_time FROM lake.snapshots();"
+    ;;
+
+  refresh)
+    [[ $# -eq 2 ]] || usage
+    TABLE="$2"
+    check_name "$TABLE"
+    FILE="${SILVER_DIR}/${TABLE}.parquet"
+    [[ -f "$FILE" ]]    || { echo "Silver file not found: $FILE" >&2; exit 1; }
+    [[ -e "$CATALOG" ]] || { echo "Catalog not found: $CATALOG (run setup first)" >&2; exit 1; }
+
+    BEFORE=$(lake_value "SELECT count(*) FROM lake.${TABLE};")
+    # One statement = one commit: the table is never empty or half-loaded
+    lake_sql "CREATE OR REPLACE TABLE lake.${TABLE} AS SELECT * FROM read_parquet('${FILE}');"
+    AFTER=$(lake_value "SELECT count(*) FROM lake.${TABLE};")
+    SNAP=$(lake_value "SELECT max(snapshot_id) FROM lake.snapshots();")
+
+    echo "Table:        lake.${TABLE}"
+    echo "Rows before:  ${BEFORE}"
+    echo "Rows after:   ${AFTER}"
+    echo "New snapshot: ${SNAP}"
+    # Flag a big drop: usually a broken upstream file, not a real change
+    if [[ "$BEFORE" -gt 0 && $(( AFTER * 2 )) -lt "$BEFORE" ]]; then
+      echo
+      echo "WARNING: rows dropped by more than half. Check the silver file;"
+      echo "if it's broken, roll back with: $0 rollback ${TABLE} <earlier snapshot>"
+    fi
+    ;;
+
+  history)
+    [[ -e "$CATALOG" ]] || { echo "Catalog not found: $CATALOG" >&2; exit 1; }
+    lake_sql "SELECT snapshot_id, snapshot_time, changes FROM lake.snapshots() ORDER BY snapshot_id;"
+    ;;
+
+  rollback)
+    [[ $# -eq 3 ]] || usage
+    TABLE="$2"
+    VERSION="$3"
+    check_name "$TABLE"
+    [[ "$VERSION" =~ ^[0-9]+$ ]] || { echo "Snapshot must be a number: $VERSION" >&2; exit 1; }
+    [[ -e "$CATALOG" ]] || { echo "Catalog not found: $CATALOG" >&2; exit 1; }
+
+    NOW=$(lake_value "SELECT count(*) FROM lake.${TABLE};")
+    THEN=$(lake_value "SELECT count(*) FROM lake.${TABLE} AT (VERSION => ${VERSION});")
+    echo "Rows now: ${NOW}    Rows at snapshot ${VERSION}: ${THEN}"
+
+    # The rollback is a new commit holding the old contents
+    lake_sql "CREATE OR REPLACE TABLE lake.${TABLE} AS
+      SELECT * FROM lake.${TABLE} AT (VERSION => ${VERSION});"
+
+    AFTER=$(lake_value "SELECT count(*) FROM lake.${TABLE};")
+    SNAP=$(lake_value "SELECT max(snapshot_id) FROM lake.snapshots();")
+    echo "Restored lake.${TABLE} to snapshot ${VERSION}: ${AFTER} rows, new snapshot ${SNAP}."
+    echo "Remember: the silver file in ${SILVER_DIR}/ is unchanged. Rebuild it if it's the broken one."
+    ;;
+
+  *)
+    usage
+    ;;
+esac
