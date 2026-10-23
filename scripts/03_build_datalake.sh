@@ -1,32 +1,32 @@
 #!/usr/bin/env bash
-# build_datalake.sh
-# ==================
+# 03_build_datalake.sh
+# =====================
 # Build and manage the DuckLake catalog over the silver vector layers.
 # Script version of the 03-set-up-ducklake, 03-refresh-a-table and
 # 03-time-travel skills, for running without the agent.
 #
 # Usage (run from the repo root, with duckdb on your PATH):
 #
-#   scripts/build_datalake.sh setup
+#   scripts/03_build_datalake.sh setup
 #       Create the catalog and register every data/silver/silver_*.parquet
 #       file as a table with the same name. Runs once; stops if the
 #       catalog already exists.
 #
-#   scripts/build_datalake.sh refresh <table>
+#   scripts/03_build_datalake.sh refresh <table>
 #       Reload one table from its silver file in a single commit, and
 #       report rows before, rows after and the new snapshot.
 #
-#   scripts/build_datalake.sh history
+#   scripts/03_build_datalake.sh history
 #       List every snapshot in the lake.
 #
-#   scripts/build_datalake.sh rollback <table> <snapshot>
+#   scripts/03_build_datalake.sh rollback <table> <snapshot>
 #       Restore a table to its contents at an earlier snapshot. This adds
 #       a new commit; nothing in the history is rewritten.
 #
 # Examples:
-#   scripts/build_datalake.sh setup
-#   scripts/build_datalake.sh refresh silver_census_tracts
-#   scripts/build_datalake.sh rollback silver_census_tracts 9
+#   scripts/03_build_datalake.sh setup
+#   scripts/03_build_datalake.sh refresh silver_census_tracts
+#   scripts/03_build_datalake.sh rollback silver_census_tracts 9
 #
 # Only one program can write to the catalog at a time. Close the DuckDB
 # UI (lake_ui.sh) and any lake.sh session before running this script.

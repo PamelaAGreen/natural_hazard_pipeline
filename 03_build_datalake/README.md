@@ -38,16 +38,16 @@ Both `data/catalog/` and `data/lake/` are covered by `.gitignore`.
 ## What's in here
 
 ```
-03-build-datalake/
+03_build_datalake/
 ├── README.md                        ← this overview, decisions, results
-└── 03-build-datalake-runbook.md     ← the prompts, in order
+└── 03_build_datalake_runbook.md     ← the prompts, in order
 ```
 
 Used by this step (elsewhere in the repo):
 
 - `.claude/skills/03-set-up-ducklake/`, `03-refresh-a-table/`,
   `03-time-travel/`: the agent skills
-- `scripts/build_datalake.sh`: the same steps without the agent (setup,
+- `scripts/03_build_datalake.sh`: the same steps without the agent (setup,
   refresh, history, rollback)
 - `scripts/lake_ui.sh`: opens the DuckDB UI with the lake attached
 - `scripts/lake.sh`: opens a terminal DuckDB session with the lake attached

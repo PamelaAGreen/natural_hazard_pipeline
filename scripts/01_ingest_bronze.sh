@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# ingest_bronze.sh
-# =================
+# 01_ingest_bronze.sh
+# ====================
 # Explore a remote GeoParquet dataset and pull the slice inside the AOI
 # into data/bronze/, with a logged row count. Script version of the
 # DuckDB steps for landing remote GeoParquet (Overture Maps and similar).
@@ -12,16 +12,16 @@
 #
 # Usage (run from the repo root, with duckdb on your PATH):
 #
-#   scripts/ingest_bronze.sh themes
+#   scripts/01_ingest_bronze.sh themes
 #       List the theme/type folders in the Overture release.
 #
-#   scripts/ingest_bronze.sh describe <source>
+#   scripts/01_ingest_bronze.sh describe <source>
 #       List the columns and their types.
 #
-#   scripts/ingest_bronze.sh preview <source>
+#   scripts/01_ingest_bronze.sh preview <source>
 #       Show the first 5 rows.
 #
-#   scripts/ingest_bronze.sh pull <source> <layer>
+#   scripts/01_ingest_bronze.sh pull <source> <layer>
 #       Write every column for features inside the AOI to
 #       data/bronze/bronze_<layer>.parquet and log the row count.
 #
@@ -33,15 +33,15 @@
 # (put a full path in single quotes so the shell leaves the * alone).
 #
 # Examples:
-#   scripts/ingest_bronze.sh themes
-#   scripts/ingest_bronze.sh describe places/place
-#   scripts/ingest_bronze.sh pull places/place overture_places
+#   scripts/01_ingest_bronze.sh themes
+#   scripts/01_ingest_bronze.sh describe places/place
+#   scripts/01_ingest_bronze.sh pull places/place overture_places
 #
 # Settings you can change without editing the script:
 #   OVERTURE_RELEASE   Overture release to read (default below). New
 #                      releases are listed at docs.overturemaps.org.
 #   S3_REGION          Region of the S3 bucket (Overture: us-west-2).
-#   e.g. OVERTURE_RELEASE=2026-09-17.0 scripts/ingest_bronze.sh themes
+#   e.g. OVERTURE_RELEASE=2026-09-17.0 scripts/01_ingest_bronze.sh themes
 #
 # The AOI is read from configs/_aoi.yaml. A feature is kept when its whole
 # bbox lies inside the AOI, the same filter as configs/01_overture_buildings.yaml.

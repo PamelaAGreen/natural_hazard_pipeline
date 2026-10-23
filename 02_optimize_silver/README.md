@@ -26,9 +26,9 @@ where they didn't.
 ## What's in here
 
 ```
-02-optimize-silver/
+02_optimize_silver/
 ├── README.md                          ← this overview, decisions, results
-└── 02-optimize-silver-runbook.md      ← the prompts, in order
+└── 02_optimize_silver_runbook.md      ← the prompts, in order
 ```
 
 Used by this step (elsewhere in the repo):

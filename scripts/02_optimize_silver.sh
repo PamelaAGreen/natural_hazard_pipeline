@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# optimize_geoparquet.sh
-# =======================
+# 02_optimize_silver.sh
+# ======================
 # Write the optimized silver copy of one bronze vector layer, then prove
 # the improvement. Script version of the 02-write-optimal-geoparquet
 # skill, for running without the agent.
@@ -16,11 +16,11 @@
 #      bronze vs silver
 #
 # Usage (run from the repo root, with duckdb on your PATH):
-#   scripts/optimize_geoparquet.sh <layer> [output_dir]
+#   scripts/02_optimize_silver.sh <layer> [output_dir]
 #
 # Examples:
-#   scripts/optimize_geoparquet.sh fema_nfhl
-#   scripts/optimize_geoparquet.sh usace_nsi_structures cold_test
+#   scripts/02_optimize_silver.sh fema_nfhl
+#   scripts/02_optimize_silver.sh usace_nsi_structures cold_test
 #
 # <layer> is the bronze name without the prefix and extension:
 #   data/bronze/bronze_fema_nfhl.parquet  ->  fema_nfhl

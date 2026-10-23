@@ -16,7 +16,7 @@ a script.
 
 **Bronze is a raw carbon copy.** Each layer lands in its native CRS, with
 its fields as delivered: no reprojection, no column drops, no cleaning.
-That all happens in silver (see `02-optimize-silver/`).
+That all happens in silver (see `02_optimize_silver/`).
 
 **The AOI lives in one place.** The bounding box is defined once, in
 `configs/_aoi.yaml` (Harris County, Texas), and every config says
@@ -25,9 +25,9 @@ That all happens in silver (see `02-optimize-silver/`).
 ## What's in here
 
 ```
-01-ingest-bronze/
+01_ingest_bronze/
 ├── README.md                        ← this overview, layers, lessons
-└── 01-ingest-bronze-runbook.md      ← the prompts, in order
+└── 01_ingest_bronze_runbook.md      ← the prompts, in order
 ```
 
 Used by this step (elsewhere in the repo):

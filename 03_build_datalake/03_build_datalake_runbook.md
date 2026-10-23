@@ -244,11 +244,11 @@ of git.
 
 ## Without the agent
 
-`scripts/build_datalake.sh` runs the same steps directly:
+`scripts/03_build_datalake.sh` runs the same steps directly:
 
 ```bash
-scripts/build_datalake.sh setup                              # Prompt 1
-scripts/build_datalake.sh refresh silver_census_tracts       # Prompts 3 and 4
-scripts/build_datalake.sh history
-scripts/build_datalake.sh rollback silver_census_tracts 9    # Prompt 5
+scripts/03_build_datalake.sh setup                              # Prompt 1
+scripts/03_build_datalake.sh refresh silver_census_tracts       # Prompts 3 and 4
+scripts/03_build_datalake.sh history
+scripts/03_build_datalake.sh rollback silver_census_tracts 9    # Prompt 5
 ```
