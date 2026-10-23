@@ -1,10 +1,10 @@
 name: overture_buildings
-description: Building footprints for Harris County from the Overture 2026-08-19 release.
+description: Building footprints for Harris County from the Overture 2026-10-21 release.
 
 tool: duckdb
 
 source:
-  url: s3://overturemaps-us-west-2/release/2026-08-19.0/theme=buildings/type=building/*
+  url: s3://overturemaps-us-west-2/release/2026-10-21.0/theme=buildings/type=building/*
 
 filter:
   bbox: aoi   # pushed down via Overture's bbox struct; only Houston crosses the wire
@@ -21,3 +21,11 @@ crs:
 notes: >
   Pin the release date in the URL on purpose. Overture releases monthly;
   we upgrade deliberately, not accidentally. Expect roughly 1.5-3M rows.
+  Overture removes old releases from S3: 2026-08-19.0 was gone by
+  2026-10-23, and the bronze run failed until the pin moved.
+  "scripts/01_ingest_bronze.sh latest" lists the releases still on S3
+  and shows the newest and the pinned one. Change the release in
+  source.url on purpose; the script never follows the latest release.
+  First run of the 2026-10-21.0 release (run 2026-10-23): 1,989,859 rows
+  (+4,222 vs 2026-08-19.0), 231,775,095 bytes. Same 26 columns, names,
+  types and order as the previous file.

@@ -18,6 +18,11 @@
 #   scripts/01_ingest_bronze.sh <layer>
 #       Land one layer, e.g. hcad_parcels. <layer> is the config's name.
 #
+#   scripts/01_ingest_bronze.sh latest
+#       List the Overture releases still on S3, the newest one, and the
+#       one pinned in config 01. Overture removes old releases; moving
+#       the pin is a deliberate edit to config 01, never automatic.
+#
 #   scripts/01_ingest_bronze.sh themes
 #       List the theme/type folders in the Overture release.
 #
@@ -211,6 +216,7 @@ tmp_path()    { echo "${TMP_DIR}/$(basename "$1")"; }
 land_duckdb_s3() {
   local layer="$1" cfg="$2" url out tmp
   url=$(cfg_require "$cfg" source url)
+  require_release "$url" "$cfg"
   require_aoi_bbox "$cfg"
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
   require_absent "$tmp"
@@ -443,23 +449,58 @@ on_exit() {
 }
 trap on_exit EXIT
 
-# ---- Overture helpers (themes, describe, preview) ----
-# The release comes from config 01's URL, so it changes in one place
-overture_base() {
-  local cfg url
+# ---- Overture helpers (latest, themes, describe, preview) ----
+# The release comes from config 01's URL, so it changes in one place.
+
+# Bucket and release from a URL like s3://<bucket>/release/<release>/theme=...
+url_bucket()  { local u="${1#s3://}"; echo "${u%%/*}"; }
+url_release() { local u="${1#*/release/}"; echo "${u%%/*}"; }
+
+# Release folders in the bucket, oldest first: by date, then by the
+# patch number as a number (so .10 comes after .9)
+overture_releases() {
+  "${CURL[@]}" -sS "https://${1}.s3.${S3_REGION}.amazonaws.com/?list-type=2&prefix=release/&delimiter=/" \
+    | grep -o '<Prefix>release/[^<]*/</Prefix>' \
+    | sed 's#<Prefix>release/##; s#/</Prefix>##' \
+    | sort -t. -k1,1 -k2,2n
+}
+
+# Fail clearly when the release pinned in a config is no longer on S3,
+# instead of DuckDB's "No files found". URLs without /release/ pass.
+require_release() {
+  local url="$1" cfg="$2" bucket release releases newest
+  [[ "$url" == s3://*/release/* ]] || return 0
+  bucket=$(url_bucket "$url")
+  release=$(url_release "$url")
+  releases=$(overture_releases "$bucket") || die "Could not list releases in s3://${bucket}/release/"
+  newest=$(tail -1 <<<"$releases")
+  grep -qxF "$release" <<<"$releases" \
+    || die "Overture release ${release} (pinned in ${cfg}) was removed from S3. Newest is ${newest}. Update source.url in the config; run \"$0 latest\" to see all releases."
+}
+
+overture_config() {
+  local cfg
   cfg=$(config_for overture_buildings)
   [[ -n "$cfg" ]] || die "No config with name: overture_buildings"
+  echo "$cfg"
+}
+
+overture_base() {
+  local cfg url
+  cfg=$(overture_config)
   url=$(cfg_require "$cfg" source url)
+  require_release "$url" "$cfg"
   echo "${url%%/theme=*}"
 }
 
 # Turn "theme/type" into a full Overture path; leave full paths unchanged
 resolve_source() {
-  local src="$1"
+  local src="$1" base
   if [[ "$src" == s3://* || "$src" == http*://* ]]; then
     echo "$src"
   elif [[ "$src" == */* ]]; then
-    echo "$(overture_base)/theme=${src%%/*}/type=${src#*/}/*"
+    base=$(overture_base)
+    echo "${base}/theme=${src%%/*}/type=${src#*/}/*"
   else
     die "Source must be theme/type (e.g. places/place) or a full path: $src"
   fi
@@ -506,6 +547,27 @@ case "$COMMAND" in
       run_layer "$name"
     done
     echo "All layers landed. Log: $LOG_FILE"
+    ;;
+
+  latest)
+    CFG=$(overture_config)
+    URL=$(cfg_require "$CFG" source url)
+    BUCKET=$(url_bucket "$URL")
+    PINNED=$(url_release "$URL")
+    RELEASES=$(overture_releases "$BUCKET") || die "Could not list releases in s3://${BUCKET}/release/"
+    NEWEST=$(tail -1 <<<"$RELEASES")
+    echo "Releases in s3://${BUCKET}/release/ (oldest first):"
+    while read -r r; do
+      mark=""
+      if [[ "$r" == "$NEWEST" ]]; then mark="${mark}  <- newest"; fi
+      if [[ "$r" == "$PINNED" ]]; then mark="${mark}  <- pinned"; fi
+      echo "  ${r}${mark}"
+    done <<<"$RELEASES"
+    if grep -qxF "$PINNED" <<<"$RELEASES"; then
+      echo "Pinned in ${CFG}: ${PINNED} (on S3)"
+    else
+      echo "Pinned in ${CFG}: ${PINNED} (MISSING: removed from S3; newest is ${NEWEST})"
+    fi
     ;;
 
   themes)
