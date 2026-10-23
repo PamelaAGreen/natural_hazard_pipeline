@@ -12,7 +12,8 @@ Every pipeline is a YAML file a human can read: where the data comes
 from, what filter applies, where it lands. Two agent skills turn a
 config into a working command: `01-add-a-pipeline` writes the config,
 `01-run-a-pipeline` runs it. Adding a source means writing a config, not
-a script.
+a script. To run a new source without the agent too, it also needs a
+function in `scripts/01_ingest_bronze.sh`.
 
 **Bronze is a raw carbon copy.** Each layer lands in its native CRS, with
 its fields as delivered: no reprojection, no column drops, no cleaning.
@@ -36,6 +37,28 @@ Used by this step (elsewhere in the repo):
   environment rule (run commands with `mamba run -n mgis`)
 - `.claude/skills/01-add-a-pipeline/` and `01-run-a-pipeline/`
 - `configs/`: `_template.yaml`, `_aoi.yaml`, and one config per source
+- `scripts/01_ingest_bronze.sh`: lands every layer without the agent
+  (`list`, `all`, `<layer>`, plus `latest`, `themes`, `describe` and
+  `preview` for Overture), reading every value from the configs
+- `ingest.sh` (repo root): the nightly step script, which calls
+  `01_ingest_bronze.sh` for each nightly layer
+
+## Running without the agent
+
+`scripts/01_ingest_bronze.sh` uses the same command that worked for each
+layer, with every URL, filter and path read from its config and the AOI
+from `_aoi.yaml`. For every layer it:
+
+- **Writes to `data/_tmp/` first,** checks the new file has rows (and, for
+  rasters, opens and passes the config's checklist), and only then
+  replaces the bronze file. A failure leaves the existing file untouched.
+- **Keeps the old file if the new one is byte-identical,** so its
+  timestamp doesn't change and the later steps know there's nothing new.
+- **Logs** the date, layer, row count (or pixel size) and native CRS to
+  `data/bronze/ingest_bronze.log`, marking unchanged runs.
+
+Configs 07 and 08 (Matt's Python rasters) are listed but not run; they
+need extra packages and fixes first.
 
 ## Tools
 
@@ -50,7 +73,7 @@ All on the Harris County AOI.
 
 | # | Layer | Source | Tool | Native CRS | Rows |
 |---|---|---|---|---|---|
-| 01 | overture_buildings | Overture Maps (S3) | duckdb | 4326 | 1,985,637 |
+| 01 | overture_buildings (release 2026-10-21.0) | Overture Maps (S3) | duckdb | 4326 | 1,989,859 |
 | 02 | hcad_parcels | Harris County Appraisal District | ogr2ogr | 2278 | 1,546,850 |
 | 03 | fema_nfhl | FEMA National Flood Hazard Layer | curl + ogr2ogr | 4269 | 10,806 |
 | 04 | census_tracts | Census TIGER | ogr2ogr | 4269 | 1,115 |
@@ -112,6 +135,17 @@ nodata 250, and the 16-class legend embedded in the `.tif`. Result:
   ZIP with no `.zip` in the original URL, so `/vsizip/` can't see it.
   It now downloads under FEMA's own filename (`48201C_20260517.zip`),
   which also records the release.
+- **Overture removes old releases from S3.** The pinned `2026-08-19.0`
+  disappeared, and the run failed with "No files found". The release
+  stays pinned in config 01 on purpose, so data only changes when you
+  decide; `01_ingest_bronze.sh latest` lists the releases still there,
+  and a missing release now fails with a message naming the newest one.
+  Moving from `2026-08-19.0` to `2026-10-21.0` added 4,222 buildings
+  (+0.2%) with the same columns.
+- **The same source usually gives the same file.** Re-landing unchanged
+  data produced byte-identical files for most layers, which is what lets
+  the script skip unchanged layers. API sources (the gauge time series)
+  can change from day to day.
 - **Correct the config when the data disagrees.** FEMA turned out to be
   EPSG:4269 shapefiles, not 4326 geodatabase as first written.
 - **`firmzone` is never null, but it isn't clean either.** 0.22% are
@@ -127,5 +161,7 @@ nodata 250, and the 16-class legend embedded in the `.tif`. Result:
 
 ## Not done here
 
-Cleaning and type casting (silver), the NLCD raster's place in the
-silver layer, and porting the AOI to Rhode Island.
+Cleaning and type casting (silver), geometry repair (HCAD has 118 and
+FEMA 16 invalid geometries), the NLCD raster's place in the silver layer,
+Matt's Python raster pipelines (07, 08), and porting the AOI to Rhode
+Island.

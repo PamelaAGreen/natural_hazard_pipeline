@@ -56,6 +56,10 @@ DuckDB command with real coordinates, and waits. Check the bbox numbers
 against `_aoi.yaml` yourself. Expect ~2M rows.
 **If not:** invented column names or a hand-typed bbox → reject: "rebuild
 the command from the config."
+**If it fails with "No files found":** Overture has removed the release
+pinned in config 01. Run `scripts/01_ingest_bronze.sh latest` to see the
+releases still on S3, then update the release in config 01's
+`source.url` on purpose. A new release changes the building count.
 
 ## Prompt 3 — HCAD parcels
 
@@ -268,6 +272,9 @@ skill.
 
 ### My solution
 
+Updated to the `2026-10-21.0` release; older releases get removed from
+S3, so check `scripts/01_ingest_bronze.sh latest` if these fail.
+
 ```sql
 ## START duckdb from COMMAND LINE
 duckdb
@@ -278,18 +285,18 @@ SET s3_region = 'us-west-2';
 
 ## FIND THEMES
 # SELECT DISTINCT regexp_extract(file, 'theme=[^/]+/type=[^/]+') AS theme_type
-FROM glob('s3://overturemaps-us-west-2/release/2026-08-19.0/*/*/*');
+FROM glob('s3://overturemaps-us-west-2/release/2026-10-21.0/*/*/*');
 
 ## DESCRIBE COLUMNS INSIDE THEME (i.e., buildings)
-# DESCRIBE SELECT * FROM read_parquet('s3://overturemaps-us-west-2/release/2026-08-19.0/theme=buildings/type=building/*');
+# DESCRIBE SELECT * FROM read_parquet('s3://overturemaps-us-west-2/release/2026-10-21.0/theme=buildings/type=building/*');
 
 ## DISPLAY TOP 5 RECORDS IN THEME
-# SELECT * FROM read_parquet('s3://overturemaps-us-west-2/release/2026-08-19.0/theme=buildings/type=building/*') LIMIT 5;
+# SELECT * FROM read_parquet('s3://overturemaps-us-west-2/release/2026-10-21.0/theme=buildings/type=building/*') LIMIT 5;
 
 ## FILTER SLICE DATA FROM GEOPARQUET
 COPY (
   SELECT id, names.primary AS name, geometry
-  FROM read_parquet('s3://overturemaps-us-west-2/release/2026-08-19.0/theme=buildings/type=building/*')
+  FROM read_parquet('s3://overturemaps-us-west-2/release/2026-10-21.0/theme=buildings/type=building/*')
   WHERE bbox.xmin BETWEEN -95.40 AND -95.35
     AND bbox.ymin BETWEEN 29.74 AND 29.78
 ) TO 'houston_places.parquet' (FORMAT parquet);
@@ -314,3 +321,21 @@ Commit and push the changes from this step:
 - Push to origin main. If the push fails, stop and show me the error;
   don't retry or force.
 ```
+
+---
+
+## Without the agent
+
+`scripts/01_ingest_bronze.sh` lands the same layers directly, using each
+config and `_aoi.yaml`. Run from the repo root with `mgis` active:
+
+```bash
+scripts/01_ingest_bronze.sh list                  # every layer, its config and method
+scripts/01_ingest_bronze.sh census_tracts         # land one layer
+scripts/01_ingest_bronze.sh all                   # land every layer (large downloads)
+scripts/01_ingest_bronze.sh latest                # Overture releases on S3, newest and pinned
+scripts/01_ingest_bronze.sh describe places/place # Overture columns for a theme/type
+```
+
+Each run writes to `data/_tmp/` first, keeps the old bronze file if the
+new one is identical, and logs to `data/bronze/ingest_bronze.log`.
