@@ -1,67 +1,456 @@
 #!/usr/bin/env bash
 # 01_ingest_bronze.sh
 # ====================
-# Explore a remote GeoParquet dataset and pull the slice inside the AOI
-# into data/bronze/, with a logged row count. Script version of the
-# DuckDB steps for landing remote GeoParquet (Overture Maps and similar).
+# Land every bronze layer from its config in configs/, raw: native CRS,
+# fields as delivered, no cleaning. Script version of the commands that
+# ran with the 01-run-a-pipeline skill (see the first-run notes in each
+# config and 01_ingest_bronze/01_ingest_bronze_runbook.md).
 #
-# Scope: remote GeoParquet that has a bbox column (xmin, ymin, xmax,
-# ymax), such as Overture Maps on S3. Sources that need ogr2ogr, curl or
-# an API (HCAD, FEMA, NSI, USGS, MRLC) are landed with their configs and
-# the 01-run-a-pipeline skill instead.
+# Usage (run from the repo root, with duckdb, ogr2ogr, gdal_translate,
+# gdalinfo, curl and jq on your PATH):
 #
-# Usage (run from the repo root, with duckdb on your PATH):
+#   scripts/01_ingest_bronze.sh list
+#       Show every layer, its config and how it is landed.
+#
+#   scripts/01_ingest_bronze.sh all
+#       Land every layer in config order. Stops at the first failure.
+#
+#   scripts/01_ingest_bronze.sh <layer>
+#       Land one layer, e.g. hcad_parcels. <layer> is the config's name.
 #
 #   scripts/01_ingest_bronze.sh themes
 #       List the theme/type folders in the Overture release.
 #
 #   scripts/01_ingest_bronze.sh describe <source>
-#       List the columns and their types.
+#       List an Overture source's columns and their types.
 #
 #   scripts/01_ingest_bronze.sh preview <source>
-#       Show the first 5 rows.
+#       Show an Overture source's first 5 rows.
 #
-#   scripts/01_ingest_bronze.sh pull <source> <layer>
-#       Write every column for features inside the AOI to
-#       data/bronze/bronze_<layer>.parquet and log the row count.
-#
-# <source> is either an Overture theme/type, for example
-#   buildings/building
-#   places/place
-# or a full path to any remote GeoParquet, for example
-#   's3://overturemaps-us-west-2/release/2026-08-19.0/theme=places/type=place/*'
-# (put a full path in single quotes so the shell leaves the * alone).
+# <source> is an Overture theme/type such as buildings/building, or a
+# full path to any remote GeoParquet in single quotes.
 #
 # Examples:
-#   scripts/01_ingest_bronze.sh themes
+#   scripts/01_ingest_bronze.sh list
+#   scripts/01_ingest_bronze.sh census_tracts
 #   scripts/01_ingest_bronze.sh describe places/place
-#   scripts/01_ingest_bronze.sh pull places/place overture_places
+#
+# Every layer is replaced safely: the new file is written to data/_tmp/
+# and checked (rows > 0; rasters must also open with gdalinfo) before it
+# replaces the bronze file. A failure leaves the bronze file untouched
+# and keeps the temp files for a look. Temp downloads are deleted only
+# after the bronze file is replaced. Each success appends date, layer,
+# row count (pixel size for rasters) and native CRS to
+# data/bronze/ingest_bronze.log.
 #
 # Settings you can change without editing the script:
-#   OVERTURE_RELEASE   Overture release to read (default below). New
-#                      releases are listed at docs.overturemaps.org.
-#   S3_REGION          Region of the S3 bucket (Overture: us-west-2).
-#   e.g. OVERTURE_RELEASE=2026-09-17.0 scripts/01_ingest_bronze.sh themes
+#   S3_REGION      Region of the Overture S3 bucket (default us-west-2).
+#   USGS_API_KEY   If set, sent to the USGS Water Data API (configs 09
+#                  and 10) as the X-Api-Key header. Never put it in a config.
 #
-# The AOI is read from configs/_aoi.yaml. A feature is kept when its whole
-# bbox lies inside the AOI, the same filter as configs/01_overture_buildings.yaml.
+# Values come from the configs and configs/_aoi.yaml; nothing about a
+# source is typed here. Configs 07 and 08 (tool: python) are not run by
+# this script; they wait for week 9.
 
 set -euo pipefail
 
 # ---- Settings ----
-OVERTURE_RELEASE="${OVERTURE_RELEASE:-2026-08-19.0}"
 S3_REGION="${S3_REGION:-us-west-2}"
-OVERTURE_BASE="s3://overturemaps-us-west-2/release/${OVERTURE_RELEASE}"
-AOI_FILE="configs/_aoi.yaml"
-BRONZE_DIR="data/bronze"
-LOG_FILE="${BRONZE_DIR}/ingest_bronze.log"
+CONFIG_DIR="configs"
+AOI_FILE="${CONFIG_DIR}/_aoi.yaml"
+TMP_DIR="data/_tmp"
+LOG_FILE="data/bronze/ingest_bronze.log"
 
-# DuckDB setup run before every query: spatial for geometry, httpfs for S3
+# Every download: fail on HTTP errors, follow redirects, retry 3 times
+CURL=(curl --fail -L --retry 3 --retry-delay 10)
+
+# DuckDB setup for S3 GeoParquet: spatial for geometry, httpfs for S3
 SETUP="INSTALL spatial; LOAD spatial; INSTALL httpfs; LOAD httpfs; SET s3_region = '${S3_REGION}';"
 
 usage() {
-  sed -n '13,44p' "$0" >&2   # print the Usage section from the header above
+  # print the header above, from "Usage" to the blank line before set -e
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2
   exit 1
+}
+
+die() {
+  echo "ERROR: $*" >&2
+  exit 1
+}
+
+# ---- Reading configs ----
+# cfg_value <config> <section> <key> prints one value; use "" as the
+# section for top-level keys (name, tool). Inline comments and
+# surrounding double quotes are removed; a folded value (key: >) is
+# joined into one line.
+cfg_value() {
+  awk -v sec="$2" -v key="$3" '
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function indent(s) { match(s, /^ */); return RLENGTH }
+    folding {
+      if (trim($0) == "" || indent($0) > key_indent) {
+        if (trim($0) != "") out = (out == "" ? "" : out " ") trim($0)
+        next
+      }
+      print out; done = 1; exit
+    }
+    /^[^ \t#]/ { cur = $0; sub(/:.*/, "", cur) }
+    {
+      ind = indent($0)
+      if ((sec == "" && ind == 0) || (sec != "" && cur == sec && ind == 2)) {
+        line = trim($0)
+        if (index(line, key ":") == 1) {
+          val = substr(line, length(key) + 2)
+          sub(/[ \t]+#.*$/, "", val)
+          val = trim(val)
+          if (val == ">" || val == "|") { folding = 1; key_indent = ind; next }
+          if (val ~ /^".*"$/) val = substr(val, 2, length(val) - 2)
+          print val; done = 1; exit
+        }
+      }
+    }
+    END { if (folding && !done) print out }
+  ' "$1"
+}
+
+# Same as cfg_value, but a missing value is an error
+cfg_require() {
+  local val
+  val=$(cfg_value "$1" "$2" "$3")
+  [[ -n "$val" ]] || die "$1 has no ${2:+$2.}$3"
+  echo "$val"
+}
+
+# Read one AOI value from configs/_aoi.yaml (first number after the key)
+aoi_value() {
+  awk -v key="$1" '$1 == key":" { print $2; exit }' "$AOI_FILE"
+}
+
+# The config whose name: is <layer>, or nothing
+config_for() {
+  local cfg
+  for cfg in "$CONFIG_DIR"/[0-9]*.yaml; do
+    if [[ "$(cfg_value "$cfg" "" name)" == "$1" ]]; then
+      echo "$cfg"
+      return
+    fi
+  done
+}
+
+# Configs that set filter.bbox: aoi must get the AOI, not something else
+require_aoi_bbox() {
+  local bbox
+  bbox=$(cfg_value "$1" filter bbox)
+  [[ "$bbox" == "aoi" ]] || die "$1: filter.bbox is '$bbox'; this method expects 'aoi'"
+}
+
+# ---- Shared steps ----
+
+# Refuse to reuse leftovers from an earlier failed run
+require_absent() {
+  local f
+  for f in "$@"; do
+    [[ ! -e "$f" ]] || die "$f already exists, probably from a failed run. Look at it, then delete it and run again."
+  done
+}
+
+download() {
+  local url="$1" dest="$2"
+  require_absent "$dest"
+  echo "Downloading $url"
+  echo "         to $dest"
+  "${CURL[@]}" -o "$dest" "$url"
+}
+
+count_rows() {
+  duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('$1');"
+}
+
+# Checks a new vector/table file, replaces bronze, deletes temp downloads,
+# and logs. Usage: finish_vector <layer> <config> <tmp file> <bronze file> [downloads...]
+finish_vector() {
+  local layer="$1" cfg="$2" tmp="$3" out="$4"
+  shift 4
+  local rows
+  rows=$(count_rows "$tmp")
+  [[ "$rows" =~ ^[0-9]+$ && "$rows" -gt 0 ]] || die "$tmp has no rows (got '$rows'); bronze file left untouched"
+  replace_and_log "$layer" "$cfg" "$tmp" "$out" "rows=${rows}" "$@"
+}
+
+# Usage: replace_and_log <layer> <config> <tmp> <bronze> <count> [downloads...]
+replace_and_log() {
+  local layer="$1" cfg="$2" tmp="$3" out="$4" count="$5"
+  shift 5
+  mkdir -p "$(dirname "$out")"
+  mv -f "$tmp" "$out"
+  echo "Replaced $out"
+  if [[ $# -gt 0 ]]; then
+    rm -f "$@"
+    echo "Deleted temp download(s): $*"
+  fi
+  local native
+  native=$(cfg_value "$cfg" crs native)
+  echo "$(date '+%Y-%m-%d %H:%M:%S')  ${layer}  ${count}  native=${native:-none}  config=${cfg}" | tee -a "$LOG_FILE"
+  CURRENT_LAYER=""
+}
+
+# Bronze output path, and the temp path it is written to first
+bronze_path() {
+  local dir file
+  dir=$(cfg_require "$1" output dir)
+  file=$(cfg_require "$1" output file)
+  echo "${dir}/${file}"
+}
+tmp_path()    { echo "${TMP_DIR}/$(basename "$1")"; }
+
+# ---- One function per method ----
+# Each reads its values from the config and the AOI, writes to data/_tmp/,
+# then calls finish_vector or replace_and_log.
+
+# 01: remote GeoParquet with a bbox struct, filtered to the AOI in DuckDB
+land_duckdb_s3() {
+  local layer="$1" cfg="$2" url out tmp
+  url=$(cfg_require "$cfg" source url)
+  require_aoi_bbox "$cfg"
+  out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
+  require_absent "$tmp"
+  duckdb -c "$SETUP
+    COPY (
+      SELECT *
+      FROM read_parquet('${url}', hive_partitioning = true)
+      WHERE bbox.xmin > ${WEST}  AND bbox.xmax < ${EAST}
+        AND bbox.ymin > ${SOUTH} AND bbox.ymax < ${NORTH}
+    ) TO '${tmp}' (FORMAT parquet, COMPRESSION zstd);"
+  finish_vector "$layer" "$cfg" "$tmp" "$out"
+}
+
+# 02: ZIP downloaded first (HCAD mishandles range requests), File
+# Geodatabase inside at source.gdb_path
+land_hcad() {
+  local layer="$1" cfg="$2" url gdb src_layer zip out tmp
+  url=$(cfg_require "$cfg" source url)
+  gdb=$(cfg_require "$cfg" source gdb_path)
+  src_layer=$(cfg_require "$cfg" source layer)
+  out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
+  zip="${TMP_DIR}/$(basename "$url")"
+  require_absent "$tmp"
+  download "$url" "$zip"
+  ogr2ogr -f Parquet "$tmp" "/vsizip/${zip}/${gdb}" "$src_layer" \
+    -lco COMPRESSION=ZSTD
+  finish_vector "$layer" "$cfg" "$tmp" "$out" "$zip"
+}
+
+# 03: the portal URL redirects to a dated ZIP with no .zip in its own
+# path; download it, then name it after the final URL (FEMA's own name)
+land_fema() {
+  local layer="$1" cfg="$2" url shp src_layer part final zip out tmp
+  url=$(cfg_require "$cfg" source url)
+  shp=$(cfg_require "$cfg" source shp_path)
+  src_layer=$(cfg_require "$cfg" source layer)
+  out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
+  part="${TMP_DIR}/${layer}.download"
+  require_absent "$tmp" "$part"
+  echo "Downloading $url"
+  final=$("${CURL[@]}" -o "$part" -w '%{url_effective}' "$url")
+  final="${final%%\?*}"
+  zip="${TMP_DIR}/$(basename "$final")"
+  [[ "$zip" == *.zip ]] || die "FEMA redirected to '$final', not a .zip; download kept at $part"
+  require_absent "$zip"
+  mv "$part" "$zip"
+  echo "Saved as $zip"
+  ogr2ogr -f Parquet "$tmp" "/vsizip/${zip}/${shp}" "$src_layer" \
+    -lco COMPRESSION=ZSTD
+  finish_vector "$layer" "$cfg" "$tmp" "$out" "$zip"
+}
+
+# 04, 06: zipped shapefile read in place over HTTP, attribute filter
+land_vsizip_where() {
+  local layer="$1" cfg="$2" url src_layer where out tmp
+  url=$(cfg_require "$cfg" source url)
+  src_layer=$(cfg_require "$cfg" source layer)
+  where=$(cfg_require "$cfg" filter where)
+  out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
+  require_absent "$tmp"
+  ogr2ogr -f Parquet "$tmp" "/vsizip//vsicurl/${url}" "$src_layer" \
+    -where "$where" \
+    -lco COMPRESSION=ZSTD
+  finish_vector "$layer" "$cfg" "$tmp" "$out"
+}
+
+# 05: Excel sheet downloaded first, filtered in DuckDB; table, no geometry
+land_xlsx() {
+  local layer="$1" cfg="$2" url sheet where xlsx out tmp
+  url=$(cfg_require "$cfg" source url)
+  sheet=$(cfg_require "$cfg" source sheet)
+  where=$(cfg_require "$cfg" filter where)
+  out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
+  xlsx="${TMP_DIR}/$(basename "$url")"
+  require_absent "$tmp"
+  download "$url" "$xlsx"
+  duckdb -c "INSTALL excel; LOAD excel;
+    COPY (
+      SELECT *
+      FROM read_xlsx('${xlsx}', sheet = '${sheet}')
+      WHERE ${where}
+    ) TO '${tmp}' (FORMAT parquet, COMPRESSION zstd);"
+  finish_vector "$layer" "$cfg" "$tmp" "$out" "$xlsx"
+}
+
+# 09, 10: USGS Water Data OGC API through GDAL's OAPIF driver, AOI as
+# -spat; 10 drops geometry (-nlt NONE, see its notes)
+land_oapif() {
+  local layer="$1" cfg="$2" url src_layer where out tmp
+  url=$(cfg_require "$cfg" source url)
+  src_layer=$(cfg_require "$cfg" source layer)
+  where=$(cfg_require "$cfg" filter where)
+  require_aoi_bbox "$cfg"
+  out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
+  require_absent "$tmp"
+  local extra=()
+  if [[ "$(cfg_value "$cfg" output format)" == "parquet" ]]; then
+    extra=(-nlt NONE)   # table output: geometry dropped at landing
+  fi
+  if [[ -n "${USGS_API_KEY:-}" ]]; then
+    echo "Using USGS_API_KEY from the environment"
+    export GDAL_HTTP_HEADERS="X-Api-Key: ${USGS_API_KEY}"
+  fi
+  ogr2ogr -f Parquet "$tmp" "OAPIF:${url}" "$src_layer" \
+    -spat "$WEST" "$SOUTH" "$EAST" "$NORTH" \
+    -where "$where" \
+    ${extra[@]+"${extra[@]}"} \
+    -lco COMPRESSION=ZSTD
+  unset GDAL_HTTP_HEADERS
+  finish_vector "$layer" "$cfg" "$tmp" "$out"
+}
+
+# 11: NSI API, AOI as a closed lon,lat ring; the server rejects HEAD, so
+# curl the feature stream first, then read it as GeoJSONSeq
+land_nsi() {
+  local layer="$1" cfg="$2" url ring geojsonl out tmp
+  url=$(cfg_require "$cfg" source url)
+  require_aoi_bbox "$cfg"
+  out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
+  ring="${WEST},${SOUTH},${EAST},${SOUTH},${EAST},${NORTH},${WEST},${NORTH},${WEST},${SOUTH}"
+  geojsonl="${TMP_DIR}/${layer}.geojsonl"
+  require_absent "$tmp"
+  download "${url}?bbox=${ring}&fmt=fs" "$geojsonl"
+  ogr2ogr -f Parquet "$tmp" "GeoJSONSeq:${geojsonl}" \
+    -lco COMPRESSION=ZSTD
+  finish_vector "$layer" "$cfg" "$tmp" "$out" "$geojsonl"
+}
+
+# 12: ArcGIS REST query, AOI as an envelope in the URL, read as ESRIJSON
+land_esrijson() {
+  local layer="$1" cfg="$2" url query out tmp
+  url=$(cfg_require "$cfg" source url)
+  require_aoi_bbox "$cfg"
+  out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
+  query="where=1=1&geometry=${WEST},${SOUTH},${EAST},${NORTH}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=*&f=json"
+  require_absent "$tmp"
+  ogr2ogr -f Parquet "$tmp" "ESRIJSON:${url}?${query}" \
+    -lco COMPRESSION=ZSTD
+  finish_vector "$layer" "$cfg" "$tmp" "$out"
+}
+
+# 13: CONUS ZIP downloaded first (the .tif inside is deflated, so it
+# can't be windowed remotely), windowed to the AOI as a COG, then the
+# four-item run checklist from the config notes
+land_mrlc() {
+  local layer="$1" cfg="$2" year url member zip out tmp aoi_crs
+  year=$(cfg_require "$cfg" filter year)
+  url=$(cfg_require "$cfg" source url);         url="${url//\{year\}/$year}"
+  member=$(cfg_require "$cfg" source member);   member="${member//\{year\}/$year}"
+  out=$(bronze_path "$cfg");                    out="${out//\{year\}/$year}"
+  tmp=$(tmp_path "$out")
+  aoi_crs=$(cfg_require "$AOI_FILE" "" crs)
+  require_aoi_bbox "$cfg"
+  zip="${TMP_DIR}/$(basename "$url")"
+  require_absent "$tmp"
+  echo "Year: $year   AOI: W=$WEST N=$NORTH E=$EAST S=$SOUTH ($aoi_crs)"
+  download "$url" "$zip"
+  gdal_translate -of COG -co RESAMPLING=NEAREST -co COMPRESS=DEFLATE \
+    -projwin "$WEST" "$NORTH" "$EAST" "$SOUTH" -projwin_srs "$aoi_crs" \
+    "/vsizip/${zip}/${member}" "$tmp"
+
+  # Run checklist; PAM off so gdalinfo writes no .aux.xml
+  local info covers nodata ct rat size
+  info=$(gdalinfo --config GDAL_PAM_ENABLED NO -json "$tmp") \
+    || die "$tmp does not open with gdalinfo; bronze file and ZIP kept"
+  covers=$(duckdb -noheader -list -c "LOAD spatial;
+    SELECT ST_Covers(ST_GeomFromGeoJSON('$(jq -c .wgs84Extent <<<"$info")'),
+                     ST_MakeEnvelope(${WEST}, ${SOUTH}, ${EAST}, ${NORTH}));")
+  nodata=$(jq -r '.bands[0].noDataValue // "none"' <<<"$info")
+  ct=$(jq -r '.bands[0].colorTable.count // 0' <<<"$info")
+  rat=$(jq -r '(.bands[0].rat // .rat // {row: []}).row | length' <<<"$info")
+  size=$(jq -r '"\(.size[0])x\(.size[1])"' <<<"$info")
+  if [[ ! -e "${tmp}.aux.xml" && "$rat" -eq 0 ]]; then rat=missing; fi
+  echo "Checklist: covers AOI=$covers  nodata=$nodata  color table entries=$ct  RAT rows=$rat  size=$size px"
+  [[ "$covers" == "true" ]] || die "extent does not cover the AOI; bronze file and ZIP kept"
+  [[ "$nodata" == "250" ]]  || die "nodata is $nodata, expected 250; bronze file and ZIP kept"
+  [[ "$ct" -gt 0 ]]         || die "no color table; bronze file and ZIP kept"
+  [[ "$rat" != "missing" ]] || die "no class legend (RAT) embedded or in a sidecar; bronze file and ZIP kept"
+
+  # A sidecar, if one was written, must travel with the .tif
+  if [[ -e "${tmp}.aux.xml" ]]; then mv -f "${tmp}.aux.xml" "${out}.aux.xml"; fi
+  replace_and_log "$layer" "$cfg" "$tmp" "$out" "pixels=${size}" "$zip"
+}
+
+# ---- Which method lands which layer ----
+# The method for each layer is the one that ran on its first run (see
+# each config's notes). Echoes "<function>|<description>".
+method_for() {
+  case "$1" in
+    overture_buildings)    echo "land_duckdb_s3|duckdb read_parquet over S3, AOI bbox filter" ;;
+    hcad_parcels)          echo "land_hcad|curl ZIP to data/_tmp, ogr2ogr from the .gdb" ;;
+    fema_nfhl)             echo "land_fema|curl ZIP to data/_tmp, ogr2ogr from the .shp" ;;
+    census_tracts)         echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;
+    usfs_wildfire)         echo "land_xlsx|curl xlsx to data/_tmp, duckdb read_xlsx" ;;
+    tiger_counties)        echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;
+    usgs_gauge_locations)  echo "land_oapif|ogr2ogr OAPIF, -spat AOI, -where" ;;
+    usgs_gauge_timeseries) echo "land_oapif|ogr2ogr OAPIF, -spat AOI, -where, -nlt NONE" ;;
+    usace_nsi_structures)  echo "land_nsi|curl fmt=fs to data/_tmp, ogr2ogr GeoJSONSeq" ;;
+    usgs_wbd_huc12)        echo "land_esrijson|ogr2ogr ESRIJSON query, AOI envelope" ;;
+    mrlc_land_cover)       echo "land_mrlc|curl ZIP to data/_tmp, gdal_translate COG, checklist" ;;
+    *)                     echo "" ;;
+  esac
+}
+
+# Land one layer from its config
+CURRENT_LAYER=""
+run_layer() {
+  local layer="$1" cfg method fn
+  cfg=$(config_for "$layer")
+  [[ -n "$cfg" ]] || die "No config in $CONFIG_DIR/ has name: $layer (try: $0 list)"
+  if [[ "$(cfg_value "$cfg" "" tool)" == "python" ]]; then
+    die "$layer ($cfg) is a Python raster pipeline. This script doesn't run it: it is left for week 9 (see the config notes), and its packages aren't installed in the environment yet."
+  fi
+  method=$(method_for "$layer")
+  [[ -n "$method" ]] || die "$layer ($cfg) has no method in this script yet. Add one to method_for."
+  fn="${method%%|*}"
+
+  mkdir -p "$TMP_DIR" "$(dirname "$LOG_FILE")"
+  echo "=== ${layer}  (${cfg}: ${method#*|}) ==="
+  CURRENT_LAYER="$layer"
+  "$fn" "$layer" "$cfg"
+}
+
+# Say clearly which layer failed and that bronze was not touched
+on_exit() {
+  local status=$?
+  if [[ $status -ne 0 && -n "$CURRENT_LAYER" ]]; then
+    echo "FAILED: ${CURRENT_LAYER}. Its bronze file was not replaced; temp files (if any) are kept in ${TMP_DIR}/." >&2
+  fi
+}
+trap on_exit EXIT
+
+# ---- Overture helpers (themes, describe, preview) ----
+# The release comes from config 01's URL, so it changes in one place
+overture_base() {
+  local cfg url
+  cfg=$(config_for overture_buildings)
+  [[ -n "$cfg" ]] || die "No config with name: overture_buildings"
+  url=$(cfg_require "$cfg" source url)
+  echo "${url%%/theme=*}"
 }
 
 # Turn "theme/type" into a full Overture path; leave full paths unchanged
@@ -70,31 +459,62 @@ resolve_source() {
   if [[ "$src" == s3://* || "$src" == http*://* ]]; then
     echo "$src"
   elif [[ "$src" == */* ]]; then
-    local theme="${src%%/*}"
-    local type="${src#*/}"
-    echo "${OVERTURE_BASE}/theme=${theme}/type=${type}/*"
+    echo "$(overture_base)/theme=${src%%/*}/type=${src#*/}/*"
   else
-    echo "Source must be theme/type (e.g. places/place) or a full path: $src" >&2
-    exit 1
+    die "Source must be theme/type (e.g. places/place) or a full path: $src"
   fi
 }
 
-# Read one AOI value from configs/_aoi.yaml
-aoi_value() {
-  awk -v key="$1" '$1 == key":" { print $2; exit }' "$AOI_FILE"
-}
-
+# ---- Main ----
 [[ $# -ge 1 ]] || usage
+[[ -f "$AOI_FILE" ]] || die "AOI file not found: $AOI_FILE (run from the repo root)"
+
+WEST=$(aoi_value west)
+SOUTH=$(aoi_value south)
+EAST=$(aoi_value east)
+NORTH=$(aoi_value north)
+for v in "$WEST" "$SOUTH" "$EAST" "$NORTH"; do
+  [[ -n "$v" ]] || die "Could not read west/south/east/north from $AOI_FILE"
+done
+
 COMMAND="$1"
 
 case "$COMMAND" in
 
+  list)
+    printf '%-24s %-38s %s\n' LAYER CONFIG METHOD
+    for cfg in "$CONFIG_DIR"/[0-9]*.yaml; do
+      name=$(cfg_value "$cfg" "" name)
+      if [[ "$(cfg_value "$cfg" "" tool)" == "python" ]]; then
+        desc="python, not run by this script (week 9)"
+      else
+        method=$(method_for "$name")
+        desc="${method#*|}"
+        [[ -n "$desc" ]] || desc="NO METHOD in this script"
+      fi
+      printf '%-24s %-38s %s\n' "$name" "$cfg" "$desc"
+    done
+    ;;
+
+  all)
+    for cfg in "$CONFIG_DIR"/[0-9]*.yaml; do
+      name=$(cfg_value "$cfg" "" name)
+      if [[ "$(cfg_value "$cfg" "" tool)" == "python" ]]; then
+        echo "=== ${name}  (${cfg}): skipped, python pipeline left for week 9 ==="
+        continue
+      fi
+      run_layer "$name"
+    done
+    echo "All layers landed. Log: $LOG_FILE"
+    ;;
+
   themes)
     # Each Overture file sits at release/theme=.../type=.../file.parquet,
     # so three * levels reach the files; keep just the theme/type part.
+    BASE=$(overture_base)
     duckdb -c "$SETUP
       SELECT DISTINCT regexp_extract(file, 'theme=[^/]+/type=[^/]+') AS theme_type
-      FROM glob('${OVERTURE_BASE}/*/*/*')
+      FROM glob('${BASE}/*/*/*')
       ORDER BY theme_type;"
     ;;
 
@@ -112,49 +532,12 @@ case "$COMMAND" in
       SELECT * FROM read_parquet('${SOURCE}') LIMIT 5;"
     ;;
 
-  pull)
-    [[ $# -eq 3 ]] || usage
-    SOURCE=$(resolve_source "$2")
-    LAYER="$3"
-    OUT="${BRONZE_DIR}/bronze_${LAYER}.parquet"
-
-    [[ -f "$AOI_FILE" ]] || { echo "AOI file not found: $AOI_FILE (run from the repo root)" >&2; exit 1; }
-    if [[ -e "$OUT" ]]; then
-      echo "Output already exists: $OUT" >&2
-      echo "Move or delete it first if you want to land it again." >&2
-      exit 1
-    fi
-
-    WEST=$(aoi_value west)
-    SOUTH=$(aoi_value south)
-    EAST=$(aoi_value east)
-    NORTH=$(aoi_value north)
-    for v in "$WEST" "$SOUTH" "$EAST" "$NORTH"; do
-      [[ -n "$v" ]] || { echo "Could not read west/south/east/north from $AOI_FILE" >&2; exit 1; }
-    done
-
-    mkdir -p "$BRONZE_DIR"
-    echo "Source: $SOURCE"
-    echo "AOI:    west=$WEST south=$SOUTH east=$EAST north=$NORTH"
-    echo "Output: $OUT"
-
-    # Bronze is raw: every column, no reprojection. The bbox filter lets
-    # DuckDB skip the parts of the remote files outside the AOI.
-    duckdb -c "$SETUP
-      COPY (
-        SELECT *
-        FROM read_parquet('${SOURCE}', hive_partitioning = true)
-        WHERE bbox.xmin > ${WEST}  AND bbox.xmax < ${EAST}
-          AND bbox.ymin > ${SOUTH} AND bbox.ymax < ${NORTH}
-      ) TO '${OUT}' (FORMAT parquet, COMPRESSION zstd);"
-
-    # Count the rows in the new file and append the result to the log
-    ROWS=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('${OUT}');")
-    echo "$(date '+%Y-%m-%d %H:%M:%S')  ${LAYER}  rows=${ROWS}  source=${SOURCE}" | tee -a "$LOG_FILE"
-    echo "Logged to $LOG_FILE"
+  -h|--help|help)
+    usage
     ;;
 
   *)
-    usage
+    [[ $# -eq 1 ]] || usage
+    run_layer "$COMMAND"
     ;;
 esac
