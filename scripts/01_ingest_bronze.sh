@@ -44,9 +44,11 @@
 # and checked (rows > 0; rasters must also open with gdalinfo) before it
 # replaces the bronze file. A failure leaves the bronze file untouched
 # and keeps the temp files for a look. Temp downloads are deleted only
-# after the bronze file is replaced. Each success appends date, layer,
-# row count (pixel size for rasters) and native CRS to
-# data/bronze/ingest_bronze.log.
+# after the bronze file is replaced. A new file that is byte-identical
+# to the existing one is discarded and the old file kept, so its
+# modification time only changes when the data does. Each success
+# appends date, layer, row count (pixel size for rasters), "unchanged"
+# when the file was kept, and native CRS to data/bronze/ingest_bronze.log.
 #
 # Settings you can change without editing the script:
 #   S3_REGION      Region of the Overture S3 bucket (default us-west-2).
@@ -184,18 +186,26 @@ finish_vector() {
 
 # Usage: replace_and_log <layer> <config> <tmp> <bronze> <count> [downloads...]
 replace_and_log() {
-  local layer="$1" cfg="$2" tmp="$3" out="$4" count="$5"
+  local layer="$1" cfg="$2" tmp="$3" out="$4" count="$5" status=""
   shift 5
   mkdir -p "$(dirname "$out")"
-  mv -f "$tmp" "$out"
-  echo "Replaced $out"
+  # Byte-identical to the current bronze file: keep the old file (and its
+  # modification time, so 02_optimize_silver.sh --if-changed skips it)
+  if [[ -f "$out" ]] && cmp -s "$tmp" "$out"; then
+    rm -f "$tmp"
+    echo "Unchanged: $tmp is byte-identical to $out; kept the existing file"
+    status="  unchanged"
+  else
+    mv -f "$tmp" "$out"
+    echo "Replaced $out"
+  fi
   if [[ $# -gt 0 ]]; then
     rm -f "$@"
     echo "Deleted temp download(s): $*"
   fi
   local native
   native=$(cfg_value "$cfg" crs native)
-  echo "$(date '+%Y-%m-%d %H:%M:%S')  ${layer}  ${count}  native=${native:-none}  config=${cfg}" | tee -a "$LOG_FILE"
+  echo "$(date '+%Y-%m-%d %H:%M:%S')  ${layer}  ${count}${status}  native=${native:-none}  config=${cfg}" | tee -a "$LOG_FILE"
   CURRENT_LAYER=""
 }
 

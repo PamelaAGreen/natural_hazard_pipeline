@@ -40,3 +40,10 @@ notes: >
   Silver (2026-10-18): geometry_bbox (ogr2ogr's float32 bbox) dropped in
   silver_usgs_gauge_locations, rebuilt as a double 4326 bbox for
   consistency with other silver files; bronze keeps it. No renames.
+  Silver (2026-10-23, replaces the 2026-10-18 note): follows the bbox
+  rule like the other no-transform layers (user decision).
+  geometry_bbox renamed to bbox in silver_usgs_gauge_locations; values
+  kept as ogr2ogr's float32, not rebuilt. Checked first: 0 of 158 rows
+  have a bbox that falls short of the point, so it is rounded outward
+  and safe as a prefilter. Silver went from 25,642 to 23,063 bytes.
+  Lake table refreshed at snapshot 13. bronze keeps geometry_bbox.

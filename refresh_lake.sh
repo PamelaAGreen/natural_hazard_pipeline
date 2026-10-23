@@ -1,37 +1,18 @@
 #!/bin/sh
+# refresh_lake.sh — nightly step 3: reload each lake table from its
+# silver file. A table whose silver file is unchanged since its last
+# refresh is skipped (no new snapshot); one whose silver file has less
+# than half its rows is refused and stops the run.
+#
+# Run by hand, not nightly (its silver is only rebuilt by hand):
+#   scripts/03_build_datalake.sh refresh silver_usace_nsi_structures
 set -e
+cd "$(dirname "$0")"
 
-duckdb -c "
-LOAD ducklake; LOAD spatial;
-ATTACH 'ducklake:data/catalog/groundwork.ducklake' AS lake (DATA_PATH 'data/lake/');
-CREATE OR REPLACE TABLE lake.silver_overture_buildings AS
-  SELECT * FROM read_parquet('data/silver/silver_overture_buildings.parquet');
-"
-
-duckdb -c "
-LOAD ducklake; LOAD spatial;
-ATTACH 'ducklake:data/catalog/groundwork.ducklake' AS lake (DATA_PATH 'data/lake/');
-CREATE OR REPLACE TABLE lake.silver_hcad_parcels AS
-  SELECT * FROM read_parquet('data/silver/silver_hcad_parcels.parquet');
-"
-
-duckdb -c "
-LOAD ducklake; LOAD spatial;
-ATTACH 'ducklake:data/catalog/groundwork.ducklake' AS lake (DATA_PATH 'data/lake/');
-CREATE OR REPLACE TABLE lake.silver_fema_nfhl AS
-  SELECT * FROM read_parquet('data/silver/silver_fema_nfhl.parquet');
-"
-
-duckdb -c "
-LOAD ducklake; LOAD spatial;
-ATTACH 'ducklake:data/catalog/groundwork.ducklake' AS lake (DATA_PATH 'data/lake/');
-CREATE OR REPLACE TABLE lake.silver_census_tracts AS
-  SELECT * FROM read_parquet('data/silver/silver_census_tracts.parquet');
-"
-
-duckdb -c "
-LOAD ducklake; LOAD spatial;
-ATTACH 'ducklake:data/catalog/groundwork.ducklake' AS lake (DATA_PATH 'data/lake/');
-CREATE OR REPLACE TABLE lake.silver_tiger_counties AS
-  SELECT * FROM read_parquet('data/silver/silver_tiger_counties.parquet');
-"
+scripts/03_build_datalake.sh refresh silver_overture_buildings
+scripts/03_build_datalake.sh refresh silver_hcad_parcels
+scripts/03_build_datalake.sh refresh silver_fema_nfhl
+scripts/03_build_datalake.sh refresh silver_census_tracts
+scripts/03_build_datalake.sh refresh silver_tiger_counties
+scripts/03_build_datalake.sh refresh silver_usgs_gauge_locations
+scripts/03_build_datalake.sh refresh silver_usgs_wbd_huc12

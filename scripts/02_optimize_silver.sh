@@ -10,26 +10,37 @@
 #   2. Reads the source CRS from the file; transforms to EPSG:4326 only
 #      if the data isn't already in it
 #   3. Sorts rows on a Hilbert curve over the AOI from configs/_aoi.yaml
-#   4. Builds a 4326 bbox column and writes ZSTD Parquet with
+#   4. Applies the skill's bbox rule (below) and writes ZSTD Parquet with
 #      100,000-row row groups (the values on cards/02-card-geoparquet.md)
-#   5. Checks: row counts, file sizes, and a timed windowed query on
-#      bronze vs silver
+#   5. Writes to <output>.tmp first and moves it into place only when its
+#      row count matches bronze; a mismatch exits with an error and
+#      leaves any existing silver file untouched
+#   6. Checks: file sizes and a timed windowed query on bronze vs silver
+#
+# bbox rule (same as the skill):
+#   - Transform needed: drop any existing bbox column, rebuild bbox in 4326.
+#   - No transform, one existing bbox column: if no row's bbox falls
+#     short of its geometry (outward-rounded), keep the values and name
+#     the column bbox; otherwise rebuild it as doubles.
+#   - No transform, more than one bbox column: stop with an error.
 #
 # Usage (run from the repo root, with duckdb on your PATH):
-#   scripts/02_optimize_silver.sh <layer> [output_dir]
+#   scripts/02_optimize_silver.sh [--force] [--if-changed] <layer> [output_dir]
+#
+#   --force        Overwrite an existing silver file.
+#   --if-changed   Skip (exit 0) when the silver file exists and the
+#                  bronze file is not newer than it.
 #
 # Examples:
 #   scripts/02_optimize_silver.sh fema_nfhl
 #   scripts/02_optimize_silver.sh usace_nsi_structures cold_test
+#   scripts/02_optimize_silver.sh --force --if-changed hcad_parcels
 #
 # <layer> is the bronze name without the prefix and extension:
 #   data/bronze/bronze_fema_nfhl.parquet  ->  fema_nfhl
 # Output: <output_dir>/silver_<layer>.parquet (default dir: data/silver)
 #
 # Differences from the skill:
-#   - The bbox is always rebuilt as doubles. The skill's optimization
-#     (keep an existing outward-rounded float32 bbox) is not applied, so
-#     some files come out a little larger than the skill's version.
 #   - The source CRS comes from the file's own metadata, not from the
 #     source config. Check it against crs.native in configs/ if unsure.
 #   - A geometry column with another name (e.g. HCAD's Shape) is renamed
@@ -46,8 +57,18 @@ COMPRESSION="zstd"
 ROW_GROUP_SIZE=100000
 
 # ---- Arguments ----
+FORCE=0
+IF_CHANGED=0
+while [[ $# -gt 0 && "$1" == --* ]]; do
+  case "$1" in
+    --force)      FORCE=1 ;;
+    --if-changed) IF_CHANGED=1 ;;
+    *) echo "Unknown option: $1" >&2; exit 1 ;;
+  esac
+  shift
+done
 if [[ $# -lt 1 ]]; then
-  echo "Usage: $0 <layer> [output_dir]   e.g. $0 fema_nfhl" >&2
+  echo "Usage: $0 [--force] [--if-changed] <layer> [output_dir]   e.g. $0 fema_nfhl" >&2
   exit 1
 fi
 LAYER="$1"
@@ -55,16 +76,28 @@ OUT_DIR="${2:-data/silver}"
 
 IN="data/bronze/bronze_${LAYER}.parquet"
 OUT="${OUT_DIR}/silver_${LAYER}.parquet"
+TMP_OUT="${OUT}.tmp"
 AOI_FILE="configs/_aoi.yaml"
 
 [[ -f "$IN" ]]       || { echo "Input not found: $IN (run from the repo root)" >&2; exit 1; }
 [[ -f "$AOI_FILE" ]] || { echo "AOI file not found: $AOI_FILE" >&2; exit 1; }
-if [[ -e "$OUT" ]]; then
+if [[ -e "$OUT" && $IF_CHANGED -eq 1 && ! "$IN" -nt "$OUT" ]]; then
+  echo "$OUT is up to date with $IN (bronze not newer), skipped"
+  exit 0
+fi
+if [[ -e "$OUT" && $FORCE -eq 0 ]]; then
   echo "Output already exists: $OUT" >&2
-  echo "Delete it first if you want to rebuild it (silver is rebuildable from bronze)." >&2
+  echo "Use --force to rebuild it (silver is rebuildable from bronze)." >&2
+  exit 1
+fi
+if [[ -e "$TMP_OUT" ]]; then
+  echo "Temp file already exists: $TMP_OUT, probably from a run that was killed." >&2
+  echo "Look at it, then delete it and run again." >&2
   exit 1
 fi
 mkdir -p "$OUT_DIR"
+# Remove this run's partial temp file if anything below fails
+trap 'rm -f "$TMP_OUT"' EXIT
 
 # ---- Read the AOI from configs/_aoi.yaml ----
 # Takes the first number after each key, so comments on the line are ignored.
@@ -104,32 +137,85 @@ GEOM=$(q "SELECT column_name FROM (DESCRIBE SELECT * FROM read_parquet('$IN'))
 BBOX_COLS=$(q "SELECT string_agg('\"' || column_name || '\"', ', ')
                FROM (DESCRIBE SELECT * FROM read_parquet('$IN'))
                WHERE column_type LIKE 'STRUCT%' AND lower(column_name) LIKE '%bbox';")
+BBOX_COUNT=$(q "SELECT count(*) FROM (DESCRIBE SELECT * FROM read_parquet('$IN'))
+                WHERE column_type LIKE 'STRUCT%' AND lower(column_name) LIKE '%bbox';")
 
 echo "Geometry column: $GEOM"
-echo "Existing bbox column(s) to replace: ${BBOX_COLS:-none}"
+echo "Existing bbox column(s): ${BBOX_COLS:-none}"
 
 # ---- 2. Read the source CRS and decide whether to transform ----
 SRC_CRS=$(q "SELECT ST_CRS(\"$GEOM\") FROM read_parquet('$IN') LIMIT 1;")
 [[ -n "$SRC_CRS" ]] || { echo "No CRS stored in $IN; check crs.native in its config" >&2; exit 1; }
 
+HILBERT_BOX="{min_x: $WEST, min_y: $SOUTH, max_x: $EAST, max_y: $NORTH}::BOX_2D"
+
 if [[ "$SRC_CRS" == "EPSG:4326" || "$SRC_CRS" == "OGC:CRS84" ]]; then
-  GEOM_EXPR="\"$GEOM\""
   BRONZE_WINDOW="ST_MakeEnvelope($WIN_W, $WIN_S, $WIN_E, $WIN_N)"
   echo "Source CRS: $SRC_CRS (already 4326, no transform)"
+
+  # ---- bbox rule, no transform ----
+  [[ "$BBOX_COUNT" -le 1 ]] || { echo "More than one bbox column ($BBOX_COLS); decide which to keep, then rerun." >&2; exit 1; }
+  BBOX_COL="${BBOX_COLS//\"/}"
+  KEEP_BBOX=0
+  if [[ -n "$BBOX_COL" ]]; then
+    SHORT=$(q "SELECT count(*) FILTER (WHERE b.xmin > ST_XMin(g) OR b.xmax < ST_XMax(g)
+                                         OR b.ymin > ST_YMin(g) OR b.ymax < ST_YMax(g))
+               FROM (SELECT \"$BBOX_COL\" AS b, \"$GEOM\" AS g FROM read_parquet('$IN'));")
+    echo "Rows whose $BBOX_COL falls short of the geometry: $SHORT"
+    if [[ "$SHORT" -eq 0 ]]; then KEEP_BBOX=1; fi
+  fi
+
+  # Columns to drop and re-add at the end; a geometry not named
+  # geometry is renamed, same as the transform case
+  EXCLUDE_LIST=""
+  ADDED=""
+  if [[ "$GEOM" != "geometry" ]]; then
+    EXCLUDE_LIST="\"$GEOM\""
+    ADDED=", \"$GEOM\" AS geometry"
+  fi
+  if [[ $KEEP_BBOX -eq 1 ]]; then
+    if [[ "$BBOX_COL" != "bbox" ]]; then
+      EXCLUDE_LIST="${EXCLUDE_LIST:+$EXCLUDE_LIST, }\"$BBOX_COL\""
+      ADDED="$ADDED, \"$BBOX_COL\" AS bbox"
+    fi
+    echo "bbox: keeping ${BBOX_COL} values${ADDED:+ (renamed where needed)}"
+  else
+    [[ -n "$BBOX_COL" ]] && EXCLUDE_LIST="${EXCLUDE_LIST:+$EXCLUDE_LIST, }\"$BBOX_COL\""
+    ADDED="$ADDED, struct_pack(
+      xmin := ST_XMin(\"$GEOM\"),
+      ymin := ST_YMin(\"$GEOM\"),
+      xmax := ST_XMax(\"$GEOM\"),
+      ymax := ST_YMax(\"$GEOM\")
+    ) AS bbox"
+    echo "bbox: rebuilding as doubles"
+  fi
+  SELECT_LIST="*${EXCLUDE_LIST:+ EXCLUDE ($EXCLUDE_LIST)}${ADDED}"
+
+  # ---- 3 and 4. Write the sorted silver file ----
+  echo "Writing $TMP_OUT ..."
+  duckdb -c "
+LOAD spatial;
+COPY (
+  SELECT $SELECT_LIST
+  FROM read_parquet('$IN')
+  ORDER BY ST_Hilbert(\"$GEOM\", $HILBERT_BOX)
+) TO '$TMP_OUT'
+  (FORMAT PARQUET, COMPRESSION $COMPRESSION, ROW_GROUP_SIZE $ROW_GROUP_SIZE);
+"
 else
-  GEOM_EXPR="ST_Transform(\"$GEOM\", '$TARGET_CRS', always_xy := true)"
+  GEOM_EXPR="ST_Transform(\"$GEOM\", '$SRC_CRS', '$TARGET_CRS', always_xy := true)"
   BRONZE_WINDOW="ST_Transform(ST_MakeEnvelope($WIN_W, $WIN_S, $WIN_E, $WIN_N), '$TARGET_CRS', '$SRC_CRS', always_xy := true)"
   echo "Source CRS: $SRC_CRS (transforming to $TARGET_CRS)"
-fi
+  echo "bbox: dropping ${BBOX_COLS:-none}, rebuilding in $TARGET_CRS"
 
-EXCLUDE_LIST="\"$GEOM\""
-[[ -n "$BBOX_COLS" ]] && EXCLUDE_LIST="$EXCLUDE_LIST, $BBOX_COLS"
+  EXCLUDE_LIST="\"$GEOM\""
+  [[ -n "$BBOX_COLS" ]] && EXCLUDE_LIST="$EXCLUDE_LIST, $BBOX_COLS"
 
-# ---- 3 and 4. Write the sorted silver file ----
-# The inner query converts the geometry once; everything outside it
-# uses the 4326 geometry.
-echo "Writing $OUT ..."
-duckdb -c "
+  # ---- 3 and 4. Write the sorted silver file ----
+  # The inner query converts the geometry once; everything outside it
+  # uses the 4326 geometry.
+  echo "Writing $TMP_OUT ..."
+  duckdb -c "
 LOAD spatial;
 COPY (
   SELECT
@@ -146,21 +232,27 @@ COPY (
       $GEOM_EXPR AS geometry
     FROM read_parquet('$IN')
   )
-  ORDER BY ST_Hilbert(
-    geometry,
-    {min_x: $WEST, min_y: $SOUTH, max_x: $EAST, max_y: $NORTH}::BOX_2D
-  )
-) TO '$OUT'
+  ORDER BY ST_Hilbert(geometry, $HILBERT_BOX)
+) TO '$TMP_OUT'
   (FORMAT PARQUET, COMPRESSION $COMPRESSION, ROW_GROUP_SIZE $ROW_GROUP_SIZE);
 "
+fi
 
-# ---- 5. Checks ----
+# ---- 5. Row counts must match before the file is moved into place ----
+BRONZE_ROWS=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('$IN');")
+SILVER_ROWS=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('$TMP_OUT');")
 echo
 echo "== Row counts (must match) =="
-duckdb -c "SELECT
-  (SELECT count(*) FROM read_parquet('$IN'))  AS bronze_rows,
-  (SELECT count(*) FROM read_parquet('$OUT')) AS silver_rows;"
+echo "bronze_rows=$BRONZE_ROWS  silver_rows=$SILVER_ROWS"
+if [[ "$BRONZE_ROWS" != "$SILVER_ROWS" ]]; then
+  echo "Row counts differ; $OUT was not replaced." >&2
+  exit 1
+fi
+mv -f "$TMP_OUT" "$OUT"
+echo "Wrote $OUT"
 
+# ---- 6. Checks ----
+echo
 echo "== File sizes =="
 ls -lh "$IN" "$OUT"
 

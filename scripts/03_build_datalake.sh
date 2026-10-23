@@ -14,14 +14,18 @@
 #
 #   scripts/03_build_datalake.sh refresh <table>
 #       Reload one table from its silver file in a single commit, and
-#       report rows before, rows after and the new snapshot.
+#       report rows before, rows after and the new snapshot. Skipped when
+#       the silver file's checksum matches the one recorded at the last
+#       refresh (data/catalog/refresh_checksums.tsv). Refused, with no
+#       commit, when the silver file has less than half the table's rows.
 #
 #   scripts/03_build_datalake.sh history
 #       List every snapshot in the lake.
 #
 #   scripts/03_build_datalake.sh rollback <table> <snapshot>
 #       Restore a table to its contents at an earlier snapshot. This adds
-#       a new commit; nothing in the history is rewritten.
+#       a new commit; nothing in the history is rewritten. Clears the
+#       table's recorded checksum so the next refresh reloads it.
 #
 # Examples:
 #   scripts/03_build_datalake.sh setup
@@ -33,16 +37,34 @@
 #
 # Rasters (COG, Zarr) are not registered: catalogs manage tables, and
 # rasters stay as files.
+#
+# Settings you can change without editing the script:
+#   SILVER_DIR   Folder holding the silver files (default data/silver).
+#                e.g. SILVER_DIR=cold_test for a test of refresh's checks.
 
 set -euo pipefail
 
 CATALOG="data/catalog/groundwork.ducklake"
 LAKE_DATA="data/lake/"
-SILVER_DIR="data/silver"
+SILVER_DIR="${SILVER_DIR:-data/silver}"
+CHECKSUMS="data/catalog/refresh_checksums.tsv"   # table, sha256, snapshot, date
 
 usage() {
-  sed -n '8,29p' "$0" >&2   # print the Usage section from the header above
+  sed -n '8,33p' "$0" >&2   # print the Usage section from the header above
   exit 1
+}
+
+# Checksum recorded for a table at its last refresh, or nothing
+recorded_sum() {
+  [[ -f "$CHECKSUMS" ]] || return 0
+  awk -F'\t' -v t="$1" '$1 == t { print $2 }' "$CHECKSUMS"
+}
+
+# Drop a table's line from the checksum record
+forget_sum() {
+  [[ -f "$CHECKSUMS" ]] || return 0
+  awk -F'\t' -v t="$1" '$1 != t' "$CHECKSUMS" > "${CHECKSUMS}.tmp"
+  mv -f "${CHECKSUMS}.tmp" "$CHECKSUMS"
 }
 
 # Run SQL with the lake attached
@@ -111,22 +133,39 @@ case "$COMMAND" in
     [[ -f "$FILE" ]]    || { echo "Silver file not found: $FILE" >&2; exit 1; }
     [[ -e "$CATALOG" ]] || { echo "Catalog not found: $CATALOG (run setup first)" >&2; exit 1; }
 
+    # Unchanged since the last refresh: a new snapshot would only copy
+    # the same data again
+    SUM=$(shasum -a 256 "$FILE" | awk '{ print $1 }')
+    if [[ "$SUM" == "$(recorded_sum "$TABLE")" ]]; then
+      SNAP=$(awk -F'\t' -v t="$TABLE" '$1 == t { print $3 }' "$CHECKSUMS")
+      echo "lake.${TABLE}: ${FILE} unchanged since snapshot ${SNAP}, skipped"
+      exit 0
+    fi
+
     BEFORE=$(lake_value "SELECT count(*) FROM lake.${TABLE};")
+    FILE_ROWS=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('${FILE}');")
+    # Refuse a big drop before committing: usually a broken upstream
+    # file, not a real change, and the lake stays as it was
+    if [[ "$BEFORE" -gt 0 && $(( FILE_ROWS * 2 )) -lt "$BEFORE" ]]; then
+      echo "ERROR: ${FILE} has ${FILE_ROWS} rows; lake.${TABLE} has ${BEFORE}." >&2
+      echo "That's less than half, so the refresh was refused and nothing was committed." >&2
+      echo "Check the silver file and data/bronze/ingest_bronze.log." >&2
+      exit 1
+    fi
+
     # One statement = one commit: the table is never empty or half-loaded
     lake_sql "CREATE OR REPLACE TABLE lake.${TABLE} AS SELECT * FROM read_parquet('${FILE}');"
     AFTER=$(lake_value "SELECT count(*) FROM lake.${TABLE};")
     SNAP=$(lake_value "SELECT max(snapshot_id) FROM lake.snapshots();")
 
+    # Record what was loaded, replacing the table's previous line
+    forget_sum "$TABLE"
+    printf '%s\t%s\t%s\t%s\n' "$TABLE" "$SUM" "$SNAP" "$(date '+%Y-%m-%d %H:%M:%S')" >> "$CHECKSUMS"
+
     echo "Table:        lake.${TABLE}"
     echo "Rows before:  ${BEFORE}"
     echo "Rows after:   ${AFTER}"
     echo "New snapshot: ${SNAP}"
-    # Flag a big drop: usually a broken upstream file, not a real change
-    if [[ "$BEFORE" -gt 0 && $(( AFTER * 2 )) -lt "$BEFORE" ]]; then
-      echo
-      echo "WARNING: rows dropped by more than half. Check the silver file;"
-      echo "if it's broken, roll back with: $0 rollback ${TABLE} <earlier snapshot>"
-    fi
     ;;
 
   history)
@@ -152,6 +191,9 @@ case "$COMMAND" in
 
     AFTER=$(lake_value "SELECT count(*) FROM lake.${TABLE};")
     SNAP=$(lake_value "SELECT max(snapshot_id) FROM lake.snapshots();")
+    # The lake no longer matches the silver file, so the next refresh
+    # must not be skipped
+    forget_sum "$TABLE"
     echo "Restored lake.${TABLE} to snapshot ${VERSION}: ${AFTER} rows, new snapshot ${SNAP}."
     echo "Remember: the silver file in ${SILVER_DIR}/ is unchanged. Rebuild it if it's the broken one."
     ;;
