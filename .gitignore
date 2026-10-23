@@ -4,3 +4,4 @@ data/
 .env
 .vscode/
 cold_test/
+logs/

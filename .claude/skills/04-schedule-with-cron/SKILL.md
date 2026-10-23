@@ -31,7 +31,7 @@ crontab. The orchestrator never becomes the work.
 #!/bin/sh
 # run_nightly.sh — the whole pipeline, in order, loudly.
 set -e                       # first failure stops everything
-cd "$(dirname "$0")"
+cd "$(dirname "${0}")"       # braces on purpose: skill arguments replace the unbraced form when this file loads
 mkdir -p logs
 LOG="logs/run_$(date +%Y%m%d_%H%M).log"
 
