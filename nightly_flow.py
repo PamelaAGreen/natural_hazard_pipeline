@@ -2,7 +2,7 @@ from prefect import flow, task
 from prefect.schedules import Cron
 import subprocess, sys
 
-@task(retries=2, retry_delay_seconds=120)
+@task(retries=2, retry_delay_seconds=120, task_run_name="{step_name}")
 def run(step_name: str, cmd: str):
     print(f"--- {step_name} ---")
     subprocess.run(cmd, shell=True, check=True)   # check=True: loud failures
