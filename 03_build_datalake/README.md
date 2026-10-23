@@ -26,6 +26,7 @@ and rasters are grids, not tables.
 
 ```
 data/catalog/groundwork.ducklake   ← the catalog: names, schemas, snapshots
+data/catalog/refresh_checksums.tsv ← checksum of each silver file at its last refresh
 data/lake/                         ← Parquet files DuckLake manages
 data/silver/                       ← unchanged; the pipeline's build output
 ```
@@ -53,6 +54,26 @@ Used by this step (elsewhere in the repo):
 - `scripts/lake.sh`: opens a terminal DuckDB session with the lake attached
 - `configs/_aoi.yaml`: `silver_crs` and `measure_crs`, read by both lake
   scripts
+- `refresh_lake.sh` (repo root): the nightly step script, which calls
+  `03_build_datalake.sh refresh` for each nightly table
+
+## Running without the agent
+
+`scripts/03_build_datalake.sh refresh <table>` adds two protections the
+skill leaves to your judgment:
+
+- **A guard before the swap.** If the silver file has fewer than half the
+  rows the lake table has now, the refresh is refused and nothing is
+  committed. The 10-row load from the drill would be stopped here, so
+  there'd be nothing to roll back.
+- **Skip when unchanged.** Each refresh records a checksum of the silver
+  file in `data/catalog/refresh_checksums.tsv`. If the file hasn't changed
+  since, the refresh is skipped and no snapshot is added. A rollback
+  clears that table's record, so the next refresh runs for real.
+
+On the first nightly run there are no records yet, so each nightly table
+is refreshed once; after that, only changed tables are. NSI is left out
+of the nightly run, because its bronze is only re-landed by hand.
 
 ## Tables
 
@@ -85,7 +106,7 @@ Prompt 2, queried by table name only:
 
 | Question | Answer |
 |---|---:|
-| Buildings (`lake.silver_overture_buildings`) | 1,985,637 |
+| Buildings (`lake.silver_overture_buildings`) | 1,985,637 (1,989,859 since the October release) |
 | Parcels (`lake.silver_hcad_parcels`) | 1,546,850 |
 | Zone X area (minimal flood hazard) | 3,506 km² |
 | Zone AE area (1% annual chance) | 1,019 km² |
@@ -99,15 +120,24 @@ The break-and-recover drill, as recorded in the lake's history:
 | 9 | Tracts refreshed with identical data (the drill) |
 | 10 | Tracts refreshed from a broken 10-row file |
 | 11 | Rollback: snapshot 9's contents restored as a new commit |
+| 12 | Buildings refreshed to Overture release `2026-10-21.0` (+4,222 rows) |
+| 13 | Gauge locations rebuilt with the bbox rule (float32 bbox) |
 
 The rollback didn't rewrite history: snapshot 10, the mistake, is still
-on record and can still be queried.
+on record and can still be queried. Snapshot 11 still holds the old
+Overture release, so that change can be undone too.
 
 ## Lessons
 
 - **A catalog protects how data is written, not whether it's right.** The
   10-row load was a perfectly valid commit. Catching it took the row-count
-  check in the refresh report, and fixing it took time travel.
+  check in the refresh report, and fixing it took time travel. The script
+  now checks the row count before committing, so a load like that is
+  refused rather than undone.
+- **Every refresh writes a full new copy.** `CREATE OR REPLACE` writes the
+  whole table into `data/lake/` again, and older snapshots keep the old
+  files. Refreshing every table nightly would add hundreds of MB a night
+  even with no new data, which is why unchanged tables are skipped.
 - **Rebuilding the same bronze gives the same silver file,** byte for byte.
   A refresh then changes nothing, so the refresh skill stops unless told
   it's a drill.

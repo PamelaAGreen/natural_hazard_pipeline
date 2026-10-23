@@ -248,7 +248,19 @@ of git.
 
 ```bash
 scripts/03_build_datalake.sh setup                              # Prompt 1
-scripts/03_build_datalake.sh refresh silver_census_tracts       # Prompts 3 and 4
+scripts/03_build_datalake.sh refresh silver_census_tracts       # Prompt 3
 scripts/03_build_datalake.sh history
 scripts/03_build_datalake.sh rollback silver_census_tracts 9    # Prompt 5
 ```
+
+The script behaves differently from the skill in two places:
+
+- **Prompt 3:** if the silver file hasn't changed since the last refresh,
+  `refresh` skips it ("unchanged since snapshot N"). For the drill, use
+  the skill, which can be told to refresh anyway.
+- **Prompt 4:** `refresh` refuses a silver file with fewer than half the
+  lake table's rows, so the 10-row file is stopped before anything is
+  committed. To practice the break and the rollback, use the skill or the
+  practice catalog in Prompt 6.
+
+`refresh_lake.sh` in the repo root runs `refresh` for each nightly table.
