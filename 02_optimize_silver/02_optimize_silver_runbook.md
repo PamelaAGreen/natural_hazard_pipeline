@@ -12,6 +12,8 @@ one lands and its verify table checks out.
   and Zarr cards). The skills read `cards/`, so the folder must be at the
   root, not inside a kit folder.
 - Skill at `.claude/skills/02-write-optimal-geoparquet/SKILL.md`.
+- `configs/_aoi.yaml` has `silver_crs` and `measure_crs` at the left
+  margin.
 - `data/silver/` exists.
 
 ---
@@ -132,9 +134,79 @@ decisions quickly is.
 
 ### My solution
 
+From the repo root, with `mgis` active. Output goes to `cold_test/` so the
+real silver files aren't touched (`mkdir -p cold_test` first), then
+start `duckdb`.
+
 ```sql
--- TODO: add my command-line solution here
+LOAD spatial;
+
+-- Look at the input: geometry column name and any existing bbox column
+DESCRIBE SELECT * FROM read_parquet('data/bronze/bronze_fema_nfhl.parquet');
+
+-- With a transform (FEMA is EPSG:4269). The two-argument ST_Transform
+-- reads the source CRS from the bronze file; only the target is typed.
+COPY (
+  SELECT
+    * EXCLUDE (geometry, geometry_bbox),
+    ST_Transform(geometry, 'EPSG:4326', always_xy := true) AS geometry,
+    struct_pack(
+      xmin := ST_XMin(ST_Transform(geometry, 'EPSG:4326', always_xy := true)),
+      ymin := ST_YMin(ST_Transform(geometry, 'EPSG:4326', always_xy := true)),
+      xmax := ST_XMax(ST_Transform(geometry, 'EPSG:4326', always_xy := true)),
+      ymax := ST_YMax(ST_Transform(geometry, 'EPSG:4326', always_xy := true))
+    ) AS bbox
+  FROM read_parquet('data/bronze/bronze_fema_nfhl.parquet')
+  ORDER BY ST_Hilbert(
+    ST_Transform(geometry, 'EPSG:4326', always_xy := true),
+    {min_x: -95.96, min_y: 29.49, max_x: -94.91, max_y: 30.17}::BOX_2D
+  )
+) TO 'cold_test/sorted_fema_nfhl.parquet'
+  (FORMAT PARQUET, COMPRESSION zstd, ROW_GROUP_SIZE 100000);
+
+-- Without a transform (NSI is already EPSG:4326): no ST_Transform anywhere
+COPY (
+  SELECT
+    * EXCLUDE (geometry_bbox),
+    struct_pack(
+      xmin := ST_XMin(geometry),
+      ymin := ST_YMin(geometry),
+      xmax := ST_XMax(geometry),
+      ymax := ST_YMax(geometry)
+    ) AS bbox
+  FROM read_parquet('data/bronze/bronze_usace_nsi_structures.parquet')
+  ORDER BY ST_Hilbert(
+    geometry,
+    {min_x: -95.96, min_y: 29.49, max_x: -94.91, max_y: 30.17}::BOX_2D
+  )
+) TO 'cold_test/sorted_nsi_structures.parquet'
+  (FORMAT PARQUET, COMPRESSION zstd, ROW_GROUP_SIZE 100000);
+
+-- Before/after on a windowed query (FEMA shown)
+.timer on
+
+SELECT count(*) FROM read_parquet('data/bronze/bronze_fema_nfhl.parquet')
+WHERE ST_Intersects(geometry, ST_MakeEnvelope(-95.40, 29.70, -95.30, 29.80));
+
+-- The bbox test is a fast first pass; for polygons it can include a few
+-- extra shapes, so ST_Intersects gives the exact match
+SELECT count(*) FROM read_parquet('cold_test/sorted_fema_nfhl.parquet')
+WHERE bbox.xmin <= -95.30 AND bbox.xmax >= -95.40 AND bbox.ymin <= 29.80 AND bbox.ymax >= 29.70
+  AND ST_Intersects(geometry, ST_MakeEnvelope(-95.40, 29.70, -95.30, 29.80));
+
+.quit
 ```
+
+Notes:
+
+- The Hilbert box and the window are typed here because this is a
+  hand-typed test; the skill and the script read the box from
+  `_aoi.yaml`.
+- The bronze query uses a degree window on FEMA's EPSG:4269 data, which is
+  close enough at this scale. For HCAD (feet), transform the window into
+  EPSG:2278 first, or the query returns 0 rows.
+- Use `<=` and `>=` in the bbox test: strict `<` and `>` drop features
+  sitting exactly on the window's edge.
 
 ## Prompt 6 — Stretch (optional): one COG, one Zarr
 
@@ -162,3 +234,20 @@ Commit and push the changes from this step:
 - Push to origin main. If the push fails, stop and show me the error;
   don't retry or force.
 ```
+
+---
+
+## Without the agent
+
+`scripts/02_optimize_silver.sh` writes the same silver files as the skill.
+Run from the repo root with `mgis` active:
+
+```bash
+scripts/02_optimize_silver.sh fema_nfhl cold_test        # write to a test folder
+scripts/02_optimize_silver.sh --force hcad_parcels       # overwrite data/silver/
+scripts/02_optimize_silver.sh --force --if-changed hcad_parcels   # skip if bronze unchanged
+```
+
+It reads the AOI and `silver_crs` from `configs/_aoi.yaml`, applies the
+bbox rule, writes safely (the old file stays until the new one checks
+out), and prints row counts, sizes and a timed windowed query.

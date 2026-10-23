@@ -11,8 +11,9 @@ way. Matt's original kit is kept unedited for reference.
 Bronze is a raw carbon copy of each source, in its native CRS, and is
 never touched. Silver is where opinions start:
 
-- **One CRS:** everything unified to EPSG:4326. Distance math gets its
-  own transform later, in a compute step, never stored.
+- **One CRS:** everything unified to `silver_crs` from `configs/_aoi.yaml`
+  (EPSG:4326). Area and distance math transforms to `measure_crs` from the
+  same file inside the query, and the transformed geometry is never stored.
 - **One sort order:** a Hilbert curve over the AOI box from
   `configs/_aoi.yaml`, so nearby features sit next to each other on disk.
 - **One set of numbers:** ZSTD compression, 100,000-row row groups and a
@@ -38,6 +39,29 @@ Used by this step (elsewhere in the repo):
 - `cards/02-card-geoparquet.md`: the seven decisions and their numbers
 - `configs/*.yaml`: each source's native CRS, plus notes recording any
   silver column changes
+- `configs/_aoi.yaml`: the AOI box for the Hilbert sort, plus
+  `silver_crs` and `measure_crs`
+- `scripts/02_optimize_silver.sh`: the same step without the agent
+- `optimize.sh` (repo root): the nightly step script, which calls
+  `02_optimize_silver.sh --force --if-changed` for each nightly layer
+
+## Running without the agent
+
+`scripts/02_optimize_silver.sh <layer> [output_dir]` follows the same
+rules as the skill, so its output matches the skill's silver files:
+
+- **Same bbox rule** as the skill (below), and the same CRS handling:
+  the source CRS comes from the config, so the geometry is labelled the
+  same way the skill labels it.
+- **`--force`** overwrites an existing silver file. Without it, an
+  existing file stops the script.
+- **Safe write:** the new file is written next to the old one first and
+  only moved into place when its row count matches bronze.
+- **`--if-changed`** skips the layer when the bronze file isn't newer than
+  the silver file, so the nightly run does no work on unchanged data.
+
+NSI is left out of the nightly run, because its bronze is only re-landed
+by hand.
 
 ## Layers
 
@@ -73,6 +97,10 @@ geometry) and the NLCD land cover raster (a COG, not GeoParquet).
   outward-rounded values that compress well and are safe as a
   prefilter. On NSI, keeping the float32 bbox and sorting nearly halved
   that column.
+- **Every layer follows the rule,** including gauge locations, which was
+  first built with a rebuilt double bbox before the rule existed. It now
+  keeps its float32 `geometry_bbox` renamed to `bbox` (recorded in
+  config 09).
 
 **One geometry column name:** HCAD's `Shape` is renamed to `geometry` in
 silver, so every later step can assume one name. Recorded in config 02.
@@ -106,6 +134,12 @@ should: it over-includes and never misses.
 pre-sorted Overture holds even on size but still speeds up; tiny files
 grow slightly or show noise.
 
+**Since the first build** (the table above, Oct 18):
+
+- **Overture** moved to release `2026-10-21.0`: 1,989,859 rows, bronze
+  231.8 MB, silver 231.4 MB, ~54× faster.
+- **Gauge locations** silver is now 23.1 KB, with the float32 bbox.
+
 ## Lessons
 
 - **Pre-sorted sources hold even on size.** Overture already ships
@@ -121,9 +155,22 @@ grow slightly or show noise.
   window into each bronze file's native CRS.
 - **`.timer on` needs stdin.** DuckDB's dot commands don't work with
   `duckdb -c`, so the skill's timed query runs through a heredoc.
+- **Give `ST_Transform` the source CRS.** Without it, DuckDB reads the CRS
+  from the file and labels the result with a full EPSG:4326 definition
+  instead of `OGC:CRS84`. The data is the same, but the column type
+  differs, which would have changed four lake tables on the first nightly
+  run. The script now gives the source CRS from the config, as the skill
+  does.
+- **The script and the skill must follow the same rules.** The first
+  version of the script always rebuilt the bbox, so it would have made
+  different silver files from the skill's. Testing all eight layers
+  against the current silver files is what caught that.
 
 ## Not done here
 
 Later silver steps: type casting (gauge location columns are text),
-FEMA `firmzone` cleanup, and geometry validity checks on HCAD (ogr2ogr
-reported an `organizePolygons()` warning at ingest).
+FEMA `firmzone` cleanup, and geometry repair: HCAD has 118 and FEMA 16
+invalid geometries, the same as in bronze (ogr2ogr reported an
+`organizePolygons()` warning for HCAD at ingest). Matt's original
+`optimize.sh` repaired them with `ST_MakeValid`; these silver files
+don't, yet.
