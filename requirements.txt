@@ -9,3 +9,4 @@ rioxarray
 rasterio
 pystac-client
 planetary-computer
+prefect
