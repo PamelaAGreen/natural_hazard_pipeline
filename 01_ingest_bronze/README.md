@@ -80,12 +80,13 @@ All on the Harris County AOI.
 | 05 | usfs_wildfire | USFS Wildfire Risk to Communities | duckdb | table | 8 |
 | 06 | tiger_counties | Census TIGER | ogr2ogr | 4269 | 8 |
 | 09 | usgs_gauge_locations | USGS Water Data OGC API | ogr2ogr | 4326 | 158 |
-| 10 | usgs_gauge_timeseries | USGS Water Data OGC API | ogr2ogr | table | 576 |
-| 11 | usace_nsi_structures | USACE National Structure Inventory API | curl + ogr2ogr | 4326 | 1,948,768 |
-| 12 | usgs_wbd_huc12 | USGS WBD ArcGIS REST | ogr2ogr | 4326 | 83 |
-| 13 | mrlc_land_cover (2025) | MRLC Annual NLCD | curl + gdal_translate | Albers (WGS84) | 3396 × 2536 px |
+| 10 | usgs_gauge_series_catalog | USGS Water Data OGC API | ogr2ogr | table | 576 |
+| 12 | usace_nsi_structures | USACE National Structure Inventory API | curl + ogr2ogr | 4326 | 1,948,768 |
+| 13 | usgs_wbd_huc12 | USGS WBD ArcGIS REST | ogr2ogr | 4326 | 83 |
+| 14 | mrlc_land_cover (2025) | MRLC Annual NLCD | curl + gdal_translate | Albers (WGS84) | 3396 × 2536 px |
 
-01–06 are Matt's; 09–13 are mine. Matt's raster pipelines (Landsat heat,
+01–06 are Matt's; 09–14 are mine; 11 (daily gauge values) is configured
+but not landed yet. Matt's raster pipelines (Landsat heat,
 nClimGrid) are left for later.
 
 ## Decisions for my layers
@@ -98,21 +99,21 @@ small: 09 holds stream gauges only (`site_type_code = 'ST'`), and 10
 holds discharge and gage height series (`00060`, `00065`) with geometry
 dropped (`-nlt NONE`). They join on the full ID, e.g. `USGS-08067500`.
 
-**NSI structures (11).** One API request with the AOI as a closed bbox
+**NSI structures (12).** One API request with the AOI as a closed bbox
 ring replaces the old per-county loop. The server rejects HEAD requests
 (405), so GDAL can't stream the URL; curl downloads the `fmt=fs` feature
 stream to `data/_tmp/`, then ogr2ogr reads it as GeoJSONSeq. 1.75 GB of
 GeoJSON became a 195 MB GeoParquet. `val_struct` and `val_cont` are
 modeled estimates, not market values.
 
-**HUC12 watersheds (12).** The ArcGIS REST query uses an envelope with
+**HUC12 watersheds (13).** The ArcGIS REST query uses an envelope with
 `esriSpatialRelIntersects`, so every watershed touching the AOI comes
 back whole, un-clipped. `huc12` stays text (leading zeros matter in New
 England). `shape_Area` and `shape_Length` are computed in the service's
 Web Mercator storage and are inflated about 1.325× at Houston's
 latitude; use `areasqkm`.
 
-**Land cover (13).** The NLCD `.tif` is deflated inside its 1.46 GB ZIP,
+**Land cover (14).** The NLCD `.tif` is deflated inside its 1.46 GB ZIP,
 so it can't be windowed remotely; curl downloads it to `data/_tmp/`,
 `gdal_translate` windows it to the AOI as a COG, and the ZIP is deleted
 after the checks pass. The CRS is a custom Albers on WGS84, **not**

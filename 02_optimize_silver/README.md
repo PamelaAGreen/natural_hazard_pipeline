@@ -78,7 +78,7 @@ Eight vector layers, all on the Harris County AOI:
 | usgs_gauge_locations | USGS Water Data | 4326 | points |
 | usgs_wbd_huc12 | USGS Watershed Boundary Dataset | 4326 | polygons |
 
-Not in this step: usfs_wildfire and usgs_gauge_timeseries (tables, no
+Not in this step: usfs_wildfire and usgs_gauge_series_catalog (tables, no
 geometry) and the NLCD land cover raster (a COG, not GeoParquet).
 
 ## Decisions

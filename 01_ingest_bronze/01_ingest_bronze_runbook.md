@@ -123,22 +123,22 @@ Then run it:
 
 **Expect:** ~160 stream gauges, IDs like `USGS-08067500`.
 
-## Prompt 6 — USGS gauge time series (10)
+## Prompt 6 — USGS gauge series catalog (10)
 
 ```
 Use the 01-add-a-pipeline skill to create
-configs/10_usgs_gauge_timeseries.yaml. YAML only. Use ogr2ogr.
+configs/10_usgs_gauge_series_catalog.yaml. YAML only. Use ogr2ogr.
 
 Same OGC API, collection time-series-metadata. Filter: bbox: aoi and
 parameter_code IN ('00060','00065'). Output:
-data/bronze/bronze_usgs_gauge_timeseries.parquet, plain Parquet, no
+data/bronze/bronze_usgs_gauge_series_catalog.parquet, plain Parquet, no
 geometry (-nlt NONE). Show me the YAML before saving.
 ```
 
 Then run it:
 
 ```
-Use the 01-run-a-pipeline skill to run configs/10_usgs_gauge_timeseries.yaml.
+Use the 01-run-a-pipeline skill to run configs/10_usgs_gauge_series_catalog.yaml.
 Open the source with OAPIF:https://api.waterdata.usgs.gov/ogcapi/v1,
 layer time-series-metadata. Use -spat from _aoi.yaml, -nlt NONE, the
 config's -where, and -lco COMPRESSION=ZSTD. Show me the command first.
@@ -150,11 +150,11 @@ monitoring_location_id values match id in the locations file.
 **Expect:** several series per gauge (~576 rows); `begin` and `end`
 arrive as timestamps.
 
-## Prompt 7 — USACE NSI structures (11)
+## Prompt 7 — USACE NSI structures (12)
 
 ```
 Use the 01-add-a-pipeline skill to create
-configs/11_usace_nsi_structures.yaml. YAML only. Use ogr2ogr.
+configs/12_usace_nsi_structures.yaml. YAML only. Use ogr2ogr.
 
 Source: https://nsi.sec.usace.army.mil/nsiapi/structures (no key).
 The API takes bbox as a closed polygon ring of lon,lat pairs built from
@@ -170,7 +170,7 @@ download the full AOI.
 Then run it:
 
 ```
-Use the 01-run-a-pipeline skill to run configs/11_usace_nsi_structures.yaml.
+Use the 01-run-a-pipeline skill to run configs/12_usace_nsi_structures.yaml.
 Follow the config's two-step run: curl --fail (with set -o pipefail)
 downloads fmt=fs to data/_tmp/, then ogr2ogr reads it as GeoJSONSeq.
 Run the download in the background and check on it. If curl fails,
@@ -182,10 +182,10 @@ the temp file.
 
 **Expect:** ~1.9M structures, a ~1.75 GB temp file, ~195 MB parquet.
 
-## Prompt 8 — USGS WBD HUC12 watersheds (12)
+## Prompt 8 — USGS WBD HUC12 watersheds (13)
 
 ```
-Use the 01-add-a-pipeline skill to create configs/12_usgs_wbd_huc12.yaml.
+Use the 01-add-a-pipeline skill to create configs/13_usgs_wbd_huc12.yaml.
 YAML only. Use ogr2ogr with the ESRIJSON driver (f=json).
 
 Source: https://hydro.nationalmap.gov/arcgis/rest/services/wbd/MapServer/6/query
@@ -202,7 +202,7 @@ and report feature count, geometry type, CRS, fields and paging.
 Then run it:
 
 ```
-Use the 01-run-a-pipeline skill to run configs/12_usgs_wbd_huc12.yaml.
+Use the 01-run-a-pipeline skill to run configs/13_usgs_wbd_huc12.yaml.
 Quote the full URL. -lco COMPRESSION=ZSTD, no -t_srs. Show me the
 command first. After it runs, report row count, file size, that huc12
 is text, and the geometry bbox. Add a first-run line and commit.
@@ -210,10 +210,10 @@ is text, and the geometry bbox. Add a first-run line and commit.
 
 **Expect:** ~83 watersheds, one request, no paging.
 
-## Prompt 9 — MRLC NLCD land cover (13)
+## Prompt 9 — MRLC NLCD land cover (14)
 
 ```
-Use the 01-add-a-pipeline skill to create configs/13_mrlc_land_cover.yaml.
+Use the 01-add-a-pipeline skill to create configs/14_mrlc_land_cover.yaml.
 YAML only. Use GDAL command-line tools, not Python.
 
 Source: MRLC Annual NLCD, one CONUS ZIP per year:
@@ -236,7 +236,7 @@ Probe the source with gdalinfo first. Show me the YAML before saving.
 Then run it:
 
 ```
-Use the 01-run-a-pipeline skill to run configs/13_mrlc_land_cover.yaml.
+Use the 01-run-a-pipeline skill to run configs/14_mrlc_land_cover.yaml.
 Follow the three-step run and the run checklist in the config notes.
 Echo the AOI values and year before gdal_translate, and quote each one
 separately (zsh doesn't split variables). mkdir -p the output folder.

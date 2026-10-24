@@ -423,7 +423,7 @@ method_for() {
     usfs_wildfire)         echo "land_xlsx|curl xlsx to data/_tmp, duckdb read_xlsx" ;;
     tiger_counties)        echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;
     usgs_gauge_locations)  echo "land_oapif|ogr2ogr OAPIF, -spat AOI, -where" ;;
-    usgs_gauge_timeseries) echo "land_oapif|ogr2ogr OAPIF, -spat AOI, -where, -nlt NONE" ;;
+    usgs_gauge_series_catalog) echo "land_oapif|ogr2ogr OAPIF, -spat AOI, -where, -nlt NONE" ;;
     usace_nsi_structures)  echo "land_nsi|curl fmt=fs to data/_tmp, ogr2ogr GeoJSONSeq" ;;
     usgs_wbd_huc12)        echo "land_esrijson|ogr2ogr ESRIJSON query, AOI envelope" ;;
     mrlc_land_cover)       echo "land_mrlc|curl ZIP to data/_tmp, gdal_translate COG, checklist" ;;

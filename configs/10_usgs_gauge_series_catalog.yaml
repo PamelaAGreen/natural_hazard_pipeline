@@ -1,4 +1,4 @@
-name: usgs_gauge_timeseries
+name: usgs_gauge_series_catalog
 description: USGS time-series metadata for discharge and gauge height at stream gauges in the AOI; tabular, joins to 09 for geometry.
 
 tool: ogr2ogr
@@ -13,7 +13,7 @@ filter:
 
 output:
   dir: data/bronze
-  file: bronze_usgs_gauge_timeseries.parquet
+  file: bronze_usgs_gauge_series_catalog.parquet
   format: parquet   # tabular, no geometry — points live in 09_usgs_gauge_locations
 
 crs:
@@ -37,3 +37,6 @@ notes: >
   server; output is correct either way.
   A free USGS API key is needed for more than a few queries/hour. The key
   goes in the environment, never in this YAML.
+  Renamed 2026-10-24 from usgs_gauge_timeseries (config, layer name and
+  bronze file): this is the catalog of series (metadata, one row per
+  series), not the daily values, which are in 11_usgs_gauge_daily.

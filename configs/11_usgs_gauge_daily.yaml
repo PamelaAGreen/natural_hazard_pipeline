@@ -32,7 +32,7 @@ notes: >
   00002 = daily min, 00003 = daily mean. Aggregation and narrowing happen
   in silver.
   Joins to 09_usgs_gauge_locations on monitoring_location_id = id (full
-  agency-prefixed id, e.g. USGS-08067500), and to 10_usgs_gauge_timeseries
+  agency-prefixed id, e.g. USGS-08067500), and to 10_usgs_gauge_series_catalog
   on time_series_id. Geometry is dropped at landing because the points
   already exist in 09; the run step must add -nlt NONE.
   value arrives as text (String), like every field in this API; cast it to

@@ -30,7 +30,7 @@ bronze files in data/bronze/ have a geometry column. Do not run anything.
 will later invent numbers). Ten bronze Parquet files: eight with geometry
 (overture_buildings, hcad_parcels, fema_nfhl, census_tracts,
 tiger_counties, usgs_gauge_locations, usace_nsi_structures,
-usgs_wbd_huc12) and two without (usfs_wildfire, usgs_gauge_timeseries).
+usgs_wbd_huc12) and two without (usfs_wildfire, usgs_gauge_series_catalog).
 
 ## Prompt 1 — The easy one first (already 4326)
 
