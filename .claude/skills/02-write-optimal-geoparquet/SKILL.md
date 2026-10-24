@@ -16,8 +16,9 @@ edit the card, not this skill.
    `crs.native`) and read `configs/_aoi.yaml` (you need the AOI bounds
    and `silver_crs`). Read the card.
 2. Restate in 3 bullets: input file, native CRS and whether a transform
-   to the silver CRS (`silver_crs` in `configs/_aoi.yaml`) is needed,
-   output file. Wait for approval.
+   to the silver CRS (`silver_crs` in `configs/_aoi.yaml`) is needed
+   and whether it's a polygon layer (repair), output file. Wait for
+   approval.
 3. Build the command from the template. Substitute only: file names,
    the native CRS, the silver CRS from `configs/_aoi.yaml`, and the AOI
    bounds. Numbers (compression, row groups) come from the card as
@@ -63,10 +64,18 @@ Existing bbox-style column in bronze (`bbox`, `geometry_bbox`, `Shape_bbox`, ...
   Otherwise -> rebuild as double (`EXCLUDE (b)` + the `struct_pack` without `ST_Transform`).
 Record any drop or rename in that source's config `notes:`.
 
+Polygon layers (check `ST_GeometryType` in bronze: every row POLYGON or
+MULTIPOLYGON): wrap the silver geometry in
+`ST_Multi(ST_CollectionExtract(ST_MakeValid(...), 3))` everywhere the
+template uses it (the geometry, the bbox and the Hilbert sort), so
+invalid polygons are fixed and every row is a MULTIPOLYGON. With a
+transform, the repair goes outside the `ST_Transform`. Point and line
+layers are not repaired.
+
 Output naming: `silver_` + the source name (`bronze_hcad_parcels` →
 `silver_hcad_parcels.parquet`).
 
-## Verify block (run all three, report as one table)
+## Verify block (run all of them, report as one table)
 
 ```bash
 # 1. Row count matches bronze exactly
@@ -93,13 +102,20 @@ WHERE ST_Intersects({native_geometry},
 SELECT count(*) FROM read_parquet('data/silver/{output_file}')
 WHERE bbox.xmin < -95.30 AND bbox.xmax > -95.40 AND bbox.ymin < 29.80 AND bbox.ymax > 29.70;
 EOF
+
+# 4. Polygon layers only: no invalid geometry left (must be 0)
+duckdb -c "LOAD spatial; SELECT
+  count(*) FILTER (WHERE NOT ST_IsValid(geometry)) AS invalid,
+  count(*) FILTER (WHERE ST_IsEmpty(geometry)) AS empty
+FROM read_parquet('data/silver/{output_file}');"
 ```
 
 When bronze is already in the silver CRS, drop the `ST_Transform`
 around the window and use `ST_MakeEnvelope(-95.40, 29.70, -95.30, 29.80)`
 directly.
 
-Report: rows (must match), sizes, both timings. If silver isn't smaller
+Report: rows (must match), sizes, both timings, and for polygon layers
+the invalid (must be 0) and empty counts. If silver isn't smaller
 AND faster on the windowed query, say so plainly — don't explain it
 away. Something's off and the user should look.
 

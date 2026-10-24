@@ -8,13 +8,17 @@
 # What it does:
 #   1. Finds the geometry column and any existing bbox-style column
 #   2. Reads the source CRS from the file; transforms to EPSG:4326 only
-#      if the data isn't already in it
+#      if the data isn't already in it. Polygon layers (every geometry is
+#      POLYGON or MULTIPOLYGON) are also repaired with
+#      ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3)), so invalid
+#      polygons are fixed and every row is a MULTIPOLYGON
 #   3. Sorts rows on a Hilbert curve over the AOI from configs/_aoi.yaml
 #   4. Applies the skill's bbox rule (below) and writes ZSTD Parquet with
 #      100,000-row row groups (the values on cards/02-card-geoparquet.md)
 #   5. Writes to <output>.tmp first and moves it into place only when its
-#      row count matches bronze; a mismatch exits with an error and
-#      leaves any existing silver file untouched
+#      row count matches bronze (and, for polygon layers, no invalid
+#      geometry is left); otherwise it exits with an error and leaves
+#      any existing silver file untouched
 #   6. Checks: file sizes and a timed windowed query on bronze vs silver
 #
 # Tables (no geometry column in bronze): the layer's config must have a
@@ -235,6 +239,26 @@ BBOX_COUNT=$(q "SELECT count(*) FROM (DESCRIBE SELECT * FROM read_parquet('$IN')
 echo "Geometry column: $GEOM"
 echo "Existing bbox column(s): ${BBOX_COLS:-none}"
 
+# ---- Polygon layers: repair geometry so it is valid and stays (multi)polygon ----
+read -r NON_POLY BRONZE_INVALID < <(q "SELECT
+    count(*) FILTER (WHERE ST_GeometryType(\"$GEOM\")::VARCHAR NOT IN ('POLYGON', 'MULTIPOLYGON')),
+    count(*) FILTER (WHERE NOT ST_IsValid(\"$GEOM\"))
+  FROM read_parquet('$IN');" | tr '|' ' ')
+REPAIR=0
+if [[ "$NON_POLY" -eq 0 ]]; then
+  REPAIR=1
+  echo "Polygon layer: repairing geometry ($BRONZE_INVALID invalid in bronze)"
+fi
+# repair_expr <geometry expression>: wrapped in the repair for polygon
+# layers, unchanged otherwise
+repair_expr() {
+  if [[ $REPAIR -eq 1 ]]; then
+    echo "ST_Multi(ST_CollectionExtract(ST_MakeValid($1), 3))"
+  else
+    echo "$1"
+  fi
+}
+
 # ---- 2. Read the source CRS and decide whether to transform ----
 SRC_CRS=$(q "SELECT ST_CRS(\"$GEOM\") FROM read_parquet('$IN') LIMIT 1;")
 [[ -n "$SRC_CRS" ]] || { echo "No CRS stored in $IN; check crs.native in its config" >&2; exit 1; }
@@ -282,6 +306,12 @@ if [[ "$SRC_CRS" == "EPSG:4326" || "$SRC_CRS" == "OGC:CRS84" ]]; then
     echo "bbox: rebuilding as doubles"
   fi
   SELECT_LIST="*${EXCLUDE_LIST:+ EXCLUDE ($EXCLUDE_LIST)}${ADDED}"
+  # Polygon layers are repaired in a subquery that keeps the column name,
+  # so the bbox, rename and sort below all use the repaired geometry
+  SOURCE="read_parquet('$IN')"
+  if [[ $REPAIR -eq 1 ]]; then
+    SOURCE="(SELECT * REPLACE ($(repair_expr "\"$GEOM\"") AS \"$GEOM\") FROM read_parquet('$IN'))"
+  fi
 
   # ---- 3 and 4. Write the sorted silver file ----
   echo "Writing $TMP_OUT ..."
@@ -289,13 +319,14 @@ if [[ "$SRC_CRS" == "EPSG:4326" || "$SRC_CRS" == "OGC:CRS84" ]]; then
 LOAD spatial;
 COPY (
   SELECT $SELECT_LIST
-  FROM read_parquet('$IN')
+  FROM $SOURCE
   ORDER BY ST_Hilbert(\"$GEOM\", $HILBERT_BOX)
 ) TO '$TMP_OUT'
   (FORMAT PARQUET, COMPRESSION $COMPRESSION, ROW_GROUP_SIZE $ROW_GROUP_SIZE);
 "
 else
   GEOM_EXPR="ST_Transform(\"$GEOM\", '$SRC_CRS', '$TARGET_CRS', always_xy := true)"
+  GEOM_EXPR=$(repair_expr "$GEOM_EXPR")
   BRONZE_WINDOW="ST_Transform(ST_MakeEnvelope($WIN_W, $WIN_S, $WIN_E, $WIN_N), '$TARGET_CRS', '$SRC_CRS', always_xy := true)"
   echo "Source CRS: $SRC_CRS (transforming to $TARGET_CRS)"
   echo "bbox: dropping ${BBOX_COLS:-none}, rebuilding in $TARGET_CRS"
@@ -328,6 +359,21 @@ COPY (
 ) TO '$TMP_OUT'
   (FORMAT PARQUET, COMPRESSION $COMPRESSION, ROW_GROUP_SIZE $ROW_GROUP_SIZE);
 "
+fi
+
+# ---- 5. Polygon layers: no invalid geometry may be left ----
+if [[ $REPAIR -eq 1 ]]; then
+  read -r SILVER_INVALID SILVER_EMPTY < <(q "SELECT
+      count(*) FILTER (WHERE NOT ST_IsValid(geometry)),
+      count(*) FILTER (WHERE ST_IsEmpty(geometry))
+    FROM read_parquet('$TMP_OUT');" | tr '|' ' ')
+  echo
+  echo "== Geometry repair (silver invalid must be 0) =="
+  echo "bronze_invalid=$BRONZE_INVALID  silver_invalid=$SILVER_INVALID  silver_empty=$SILVER_EMPTY"
+  if [[ "$SILVER_INVALID" -ne 0 ]]; then
+    echo "Invalid geometry left after repair; $OUT was not replaced." >&2
+    exit 1
+  fi
 fi
 
 # ---- 5. Row counts must match before the file is moved into place ----

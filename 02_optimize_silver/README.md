@@ -20,6 +20,10 @@ never touched. Silver is where opinions start:
 - **One set of numbers:** ZSTD compression, 100,000-row row groups and a
   `bbox` column, all from `cards/02-card-geoparquet.md`. To change a
   number, edit the card, never the skill.
+- **Valid polygons:** polygon layers are repaired with
+  `ST_Multi(ST_CollectionExtract(ST_MakeValid(...), 3))`, so invalid
+  polygons are fixed and every row is a MULTIPOLYGON, as Matt's original
+  `optimize.sh` did. Rows are never dropped.
 
 As with every number in the kit, these are tested starting points, not
 hard rules. The results below show where they paid off on this data and
@@ -154,6 +158,10 @@ grow slightly or show noise.
 - **Gauge daily values** (Oct 24): 853,804 rows, bronze 20.0 MB, silver
   20.1 MB. Casting and sorting a table doesn't shrink it, and there's no
   spatial query to speed up; the gain is typed columns.
+- **Geometry repair** (Oct 24): all six polygon layers rebuilt and
+  refreshed. Invalid geometries went from 118 to 0 (HCAD) and 16 to 0
+  (FEMA); the other four had none. Row counts unchanged, no empty
+  geometries, every row now MULTIPOLYGON.
 
 ## Lessons
 
@@ -184,9 +192,4 @@ grow slightly or show noise.
 ## Not done here
 
 Later silver steps: type casting (gauge location columns are text; the
-daily values are cast),
-FEMA `firmzone` cleanup, and geometry repair: HCAD has 118 and FEMA 16
-invalid geometries, the same as in bronze (ogr2ogr reported an
-`organizePolygons()` warning for HCAD at ingest). Matt's original
-`optimize.sh` repaired them with `ST_MakeValid`; these silver files
-don't, yet.
+daily values are cast) and FEMA `firmzone` cleanup.
