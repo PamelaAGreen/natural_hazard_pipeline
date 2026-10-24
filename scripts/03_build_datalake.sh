@@ -28,10 +28,18 @@
 #       a new commit; nothing in the history is rewritten. Clears the
 #       table's recorded checksum so the next refresh reloads it.
 #
+#   scripts/03_build_datalake.sh expire [--dry-run]
+#       Expire snapshots older than snapshot_retention_days (from
+#       configs/_lake.yaml), then delete the data files that no remaining
+#       snapshot uses. The current snapshot and every file the current
+#       tables use are never touched. Time travel and rollback only reach
+#       back that many days afterwards. --dry-run reports, changes nothing.
+#
 # Examples:
 #   scripts/03_build_datalake.sh setup
 #   scripts/03_build_datalake.sh refresh silver_census_tracts
 #   scripts/03_build_datalake.sh rollback silver_census_tracts 9
+#   scripts/03_build_datalake.sh expire --dry-run
 #
 # Only one program can write to the catalog at a time. Close the DuckDB
 # UI (lake_ui.sh) and any lake.sh session before running this script.
@@ -49,9 +57,11 @@ CATALOG="data/catalog/groundwork.ducklake"
 LAKE_DATA="data/lake/"
 SILVER_DIR="${SILVER_DIR:-data/silver}"
 CHECKSUMS="data/catalog/refresh_checksums.tsv"   # table, sha256, snapshot, date
+LAKE_CONFIG="configs/_lake.yaml"                 # snapshot_retention_days
 
 usage() {
-  sed -n '8,33p' "$0" >&2   # print the Usage section from the header above
+  # print the header's Usage section, up to the "Only one program" note
+  awk '/^# Usage/ { p = 1 } p && /^# Only one program/ { exit } p { sub(/^# ?/, ""); print }' "$0" >&2
   exit 1
 }
 
@@ -206,6 +216,35 @@ case "$COMMAND" in
     forget_sum "$TABLE"
     echo "Restored lake.${TABLE} to snapshot ${VERSION}: ${AFTER} rows, new snapshot ${SNAP}."
     echo "Remember: the silver file in ${SILVER_DIR}/ is unchanged. Rebuild it if it's the broken one."
+    ;;
+
+  expire)
+    DRY=false
+    if [[ $# -eq 2 && "$2" == "--dry-run" ]]; then DRY=true
+    elif [[ $# -ne 1 ]]; then usage
+    fi
+    [[ -e "$CATALOG" ]]     || { echo "Catalog not found: $CATALOG" >&2; exit 1; }
+    [[ -f "$LAKE_CONFIG" ]] || { echo "Lake settings not found: $LAKE_CONFIG" >&2; exit 1; }
+    DAYS=$(awk '$1 == "snapshot_retention_days:" { print $2; exit }' "$LAKE_CONFIG")
+    [[ "$DAYS" =~ ^[0-9]+$ && "$DAYS" -gt 0 ]] \
+      || { echo "snapshot_retention_days in $LAKE_CONFIG must be a whole number of days > 0 (got '$DAYS')" >&2; exit 1; }
+
+    SIZE_BEFORE=$(du -sh "$LAKE_DATA" | awk '{ print $1 }')
+    SNAPS_BEFORE=$(lake_value "SELECT count(*) FROM lake.snapshots();")
+    echo "Expiring snapshots older than ${DAYS} days (${LAKE_CONFIG})$([[ $DRY == true ]] && echo ', dry run: nothing changes')"
+
+    # Expire first: files only the expired snapshots used become scheduled
+    # for deletion. Then delete everything scheduled (cleanup_all): its
+    # older_than counts from scheduling, not from when a file was written.
+    EXPIRED=$(lake_value "SELECT count(*) FROM ducklake_expire_snapshots('lake',
+                            dry_run => ${DRY}, older_than => now() - INTERVAL '${DAYS} days');")
+    CLEANED=$(lake_value "SELECT count(*) FROM ducklake_cleanup_old_files('lake',
+                            dry_run => ${DRY}, cleanup_all => true);")
+
+    SNAPS_AFTER=$(lake_value "SELECT count(*) FROM lake.snapshots();")
+    echo "Snapshots expired: ${EXPIRED}  (${SNAPS_BEFORE} before, ${SNAPS_AFTER} after)"
+    echo "Data files deleted: ${CLEANED}"
+    echo "data/lake/: ${SIZE_BEFORE} before, $(du -sh "$LAKE_DATA" | awk '{ print $1 }') after"
     ;;
 
   *)

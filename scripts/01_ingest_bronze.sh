@@ -355,7 +355,24 @@ land_oapif() {
 # bronze file yet: one request per year per parameter from the start of
 # filter.datetime to today. Otherwise: one request per parameter for the
 # last refresh_window_days, merged into bronze on (time_series_id, time).
+# If the config's start is earlier than the oldest day in bronze, the
+# missing years are backfilled (one request per year per parameter) in
+# the same run; a backfill that finds no older rows fails the run, since
+# the start is then earlier than any data the API has.
 # Any response with a "next" link fails the run (rows would be missing).
+
+# year_ranges <start> <end>: one "year|start|end" line per calendar year
+year_ranges() {
+  local s="$1" e="$2" y first last ys ye
+  first="${s%%-*}"; last="${e%%-*}"
+  for (( y = first; y <= last; y++ )); do
+    ys="${y}-01-01"; ye="${y}-12-31"
+    if [[ $y -eq $first ]]; then ys="$s"; fi
+    if [[ $y -eq $last ]]; then ye="$e"; fi
+    echo "${y}|${ys}|${ye}"
+  done
+}
+
 land_usgs_daily() {
   local layer="$1" cfg="$2" url codes limit range start window out tmp today
   url=$(cfg_require "$cfg" source url)
@@ -373,21 +390,23 @@ land_usgs_daily() {
   require_absent "$tmp"
 
   # Date ranges to request, as label|start|end
-  local ranges=() y first_year this_year s e
+  local ranges=() line s e oldest="" last
   if [[ -f "$out" ]]; then
+    oldest=$(duckdb -noheader -list -c "SELECT min(time) FROM read_parquet('${out}');")
+    [[ "$oldest" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "Could not read the oldest day in $out (got '$oldest')"
+    if [[ "$start" < "$oldest" ]]; then
+      last=$(date -j -v-1d -f %F "$oldest" +%F)
+      echo "Backfilling ${start} to ${last} (config start is earlier than the oldest bronze day, ${oldest})"
+      while IFS= read -r line; do ranges+=("$line"); done < <(year_ranges "$start" "$last")
+    else
+      oldest=""   # nothing to backfill
+    fi
     s=$(date -v-"${window}"d +%F)
-    echo "Bronze exists: refreshing the last ${window} days (${s} to ${today})"
-    ranges=("window|${s}|${today}")
+    echo "Refreshing the last ${window} days (${s} to ${today})"
+    ranges+=("window|${s}|${today}")
   else
-    first_year="${start%%-*}"
-    this_year=$(date +%Y)
     echo "No bronze file: full download from ${start} to ${today}"
-    for (( y = first_year; y <= this_year; y++ )); do
-      s="${y}-01-01"; e="${y}-12-31"
-      if [[ $y -eq $first_year ]]; then s="$start"; fi
-      if [[ $y -eq $this_year ]]; then e="$today"; fi
-      ranges+=("${y}|${s}|${e}")
-    done
+    while IFS= read -r line; do ranges+=("$line"); done < <(year_ranges "$start" "$today")
   fi
 
   # One request per range per parameter, each converted to its own piece
@@ -431,6 +450,16 @@ land_usgs_daily() {
       SELECT * FROM read_parquet([${list}], union_by_name = true)
       ORDER BY time_series_id, time
     ) TO '${tmp}' (FORMAT parquet, COMPRESSION zstd);"
+  fi
+
+  # A backfill must reach further back than bronze did; if it found
+  # nothing older, every night would re-request the same empty years
+  if [[ -n "$oldest" ]]; then
+    local older
+    older=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('${tmp}') WHERE time < '${oldest}';")
+    echo "Backfill added ${older} rows before ${oldest}"
+    [[ "$older" -gt 0 ]] \
+      || die "Backfill found no rows before ${oldest}: the config start ${start} is earlier than any data the API returns. Move filter.datetime's start in $cfg to ${oldest}. Bronze file left untouched."
   fi
   finish_vector "$layer" "$cfg" "$tmp" "$out" "${downloads[@]}"
 }

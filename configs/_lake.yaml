@@ -1,0 +1,4 @@
+# Lake maintenance settings. Read by scripts/03_build_datalake.sh (expire),
+# which refresh_lake.sh runs after each nightly refresh.
+
+snapshot_retention_days: 30   # expire snapshots older than this; time travel and rollback reach back this far

@@ -1,5 +1,5 @@
 name: usgs_gauge_daily
-description: USGS daily values (discharge and gauge height; max, min and mean) for stream gauges in the AOI, 2020 to the present; tabular, joins to 09 for geometry.
+description: USGS daily values (discharge and gauge height; max, min and mean) for stream gauges in the AOI, 2015 to the present; tabular, joins to 09 for geometry.
 
 tool: ogr2ogr
 
@@ -11,13 +11,15 @@ source:
   #   f=json&limit={limit}&bbox=W,S,E,N&parameter_code=<one code>&datetime=<start>/<end>
   # First run (no bronze file): one request per calendar year per parameter,
   #   from the start of filter.datetime to today.
-  # Later runs: one request per parameter for the last refresh_window_days.
+  # Later runs: one request per parameter for the last refresh_window_days,
+  #   plus, if the start below is earlier than the oldest day in bronze, one
+  #   request per year per parameter to backfill the missing years.
   # Each response: curl --fail to data/_tmp/, then ogr2ogr reads it as GeoJSON
   # with -nlt NONE; DuckDB merges the pieces (see notes).
 
 filter:
   bbox: aoi                    # reads configs/_aoi.yaml; sent as the bbox query param, not -spat
-  datetime: 2020-01-01/..      # open end (OGC notation): up to the day of the run
+  datetime: 2015-01-01/..      # open end (OGC notation): up to the day of the run; moving the start earlier backfills on the next run
   refresh_window_days: 90      # nightly: re-download this many days and replace them in bronze
 
 output:
@@ -56,6 +58,13 @@ notes: >
   row USGS deletes inside the window therefore stays in bronze (user
   decision, 2026-10-24). Output is ordered by time_series_id, time so
   identical data writes identical bytes.
+  Backfill: when the start of filter.datetime is earlier than the oldest
+  day in bronze, the run also requests every year from the start to the
+  day before that oldest day (one request per year per parameter, same
+  next-link check) and merges them in. If that adds no rows older than the
+  old oldest day, the run fails: the start is earlier than any data the
+  API has, and would otherwise be retried every night. Move the start to
+  the oldest day it names.
   Why not GDAL's OAPIF driver (unlike 09 and 10): probed 2026-10-24 with
   GDAL 3.12.4. A -where "parameter_code IN (...)" is not sent to the server
   (GDAL would download every parameter in the AOI and filter locally), and a
@@ -74,11 +83,22 @@ notes: >
   00065 = 30,230 rows from 56 sites (20.0 MB, 9.3 s). 73,962 rows for one
   year, 2.08 MB as zstd Parquet. The largest probed request (00060, 2025)
   is at 87% of the 50,000 limit, so the next-link check matters.
-  Estimates for 2020 to now (about 6.8 years): first run 14 requests,
-  about 330 MB GeoJSON, about 500k rows, about 14 MB bronze. Nightly: 2
-  requests, about 12 MB GeoJSON, about 18k rows replaced.
+  Estimates (2026-10-24, before the first run) for 2020 to now: 14
+  requests, about 330 MB GeoJSON, about 500k rows, about 14 MB bronze.
+  Nightly: 2 requests, about 12 MB GeoJSON, about 18k rows replaced.
   Temp files: data/_tmp/usgs_gauge_daily_<label>_<code>.json and .parquet,
   deleted only after the bronze file is replaced.
+  First run 2026-10-24 (2020-01-01 to 2026-10-24, 14 requests, no next
+  links): 496,795 rows, 62 sites, 211 series, time 2020-01-01 to
+  2026-10-23 (that day's values not yet published), 0 duplicate
+  (time_series_id, time) keys. Bronze 11,520,462 bytes; silver 11,513,764
+  bytes (value DOUBLE, time DATE); lake table created at snapshot 20.
+  Backfill 2026-10-24 (start moved to 2015-01-01; 10 backfill requests
+  plus the 2-request window, no next links): +357,009 rows for
+  2015-2019, 853,804 in total, 63 sites, 222 series, time 2015-01-01 to
+  2026-10-23, 0 duplicate keys. The window replaced its rows in place (no
+  net change). About 70-74k rows per full year. Bronze 20,013,175 bytes;
+  silver 20,141,016 bytes; lake refreshed at snapshot 21.
   The bbox catches gauges just outside the county line, same as 09; that's
   acceptable at bronze.
   A free USGS API key is needed for more than a few queries/hour. The key

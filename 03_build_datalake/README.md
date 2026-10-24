@@ -75,6 +75,16 @@ On the first nightly run there are no records yet, so each nightly table
 is refreshed once; after that, only changed tables are. NSI is left out
 of the nightly run, because its bronze is only re-landed by hand.
 
+`refresh` also creates a table on its first load if it isn't in the lake
+yet (how `silver_usgs_gauge_daily` arrived).
+
+**Snapshot expiry.** After the nightly refreshes, `refresh_lake.sh` runs
+`scripts/03_build_datalake.sh expire`. It expires snapshots older than
+`snapshot_retention_days` in `configs/_lake.yaml` (30), then deletes the
+data files no remaining snapshot uses. The current tables are never
+affected, but **time travel and rollback only reach back 30 days**. Use
+`expire --dry-run` to see what would go.
+
 ## Tables
 
 The eight silver vector layers, registered under their file names:
