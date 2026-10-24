@@ -164,4 +164,5 @@ marker file; under Prefect, a red run was waiting on the dashboard.
 
 Running the Prefect server and `serve` as background services (so no
 terminals need to stay open), notifications when a run fails, and an
-append-only refresh for the gauge daily table (see `BACKLOG.md`).
+append-only refresh for the gauge daily table (snapshot expiry already
+caps its growth; see step 03).

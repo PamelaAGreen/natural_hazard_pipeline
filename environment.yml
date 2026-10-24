@@ -1,0 +1,21 @@
+# The mgis environment. Create it with: mamba env create -f environment.yml
+name: mgis
+channels:
+  - conda-forge
+dependencies:
+  - duckdb                  # Python bindings
+  - duckdb-cli              # the duckdb CLI the step scripts call
+  - fiona
+  - gdal                    # ogr2ogr, gdalinfo
+  - geopandas
+  - ipykernel
+  - libgdal-arrow-parquet   # GDAL's (Geo)Parquet driver
+  - maplibre
+  - pip
+  - psycopg2
+  - pyarrow
+  - python=3.14
+  - sqlalchemy
+  - tippecanoe
+  - pip:
+      - prefect             # nightly_flow.py (step 04)

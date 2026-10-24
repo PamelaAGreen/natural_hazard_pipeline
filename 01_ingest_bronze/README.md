@@ -72,6 +72,8 @@ Three binaries, all in the `mgis` mamba environment: `ogr2ogr` / GDAL
 `duckdb` package alone is only the Python bindings), and `curl` for
 large downloads.
 
+Create the environment with `mamba env create -f environment.yml`.
+
 ## Layers
 
 All on the Harris County AOI.

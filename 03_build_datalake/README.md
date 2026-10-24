@@ -88,6 +88,9 @@ yet (how `silver_usgs_gauge_daily` arrived).
 data files no remaining snapshot uses. The current tables are never
 affected, but **time travel and rollback only reach back 30 days**. Use
 `expire --dry-run` to see what would go.
+Expiry is also what keeps the lake from growing: `silver_usgs_gauge_daily`
+is rewritten in full every night, so it holds at about 30 copies
+(~0.5 GB) instead of growing ~4–5 GB a year.
 
 ## Tables
 
