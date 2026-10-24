@@ -4,7 +4,7 @@ Run the whole pipeline (bronze → silver → lake) every night without
 anyone touching it, and make failures visible. Two "rungs" of
 orchestration run the same three step scripts: cron first, then Prefect.
 Builds on the orchestration kit from Matt Forrest's SpatialLab; Matt's
-original kit is kept unedited for reference.
+original kit is kept unedited for reference in reference/matt_kit/.
 
 ## The three primitives
 

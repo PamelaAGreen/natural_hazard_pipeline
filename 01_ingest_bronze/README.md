@@ -4,7 +4,7 @@ Land every source raw, with the simplest tool that works for each one,
 described by one small YAML config per pipeline. Builds on the no-fuss
 ingest kit from Matt Forrest's SpatialLab, extended with five sources of
 my own for a flood-risk analysis. Matt's original kit is kept unedited
-for reference.
+for reference in reference/matt_kit/.
 
 ## The idea
 

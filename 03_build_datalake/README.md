@@ -3,7 +3,8 @@
 Put a catalog over the silver layer, so every table has a name, every
 change is a recorded commit, and any mistake can be undone. Builds on
 the DuckLake kit from Matt Forrest's SpatialLab, adapted to my eight
-silver layers. Matt's original kit is kept unedited for reference.
+silver layers. Matt's original kit is kept unedited for reference in
+reference/matt_kit/.
 
 ## What a data lake and a catalog are
 
