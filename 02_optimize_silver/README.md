@@ -59,13 +59,20 @@ rules as the skill, so its output matches the skill's silver files:
   only moved into place when its row count matches bronze.
 - **`--if-changed`** skips the layer when the bronze file isn't newer than
   the silver file, so the nightly run does no work on unchanged data.
+- **Tables:** when bronze has no geometry column, the script uses the
+  `silver:` keys in the layer's config instead: `cast` (e.g.
+  `"value:DOUBLE,time:DATE"`) and `sort` (a column list). Casts use
+  `CAST`, so a value that won't convert fails the run. The file gets the
+  same ZSTD and 100,000-row row groups, but no Hilbert sort, bbox or CRS,
+  and no windowed timing test. A table without `silver:` keys stops with
+  an error.
 
 NSI is left out of the nightly run, because its bronze is only re-landed
 by hand.
 
 ## Layers
 
-Eight vector layers, all on the Harris County AOI:
+Eight vector layers and one table, all on the Harris County AOI:
 
 | Layer | Source | Native CRS | Geometry |
 |---|---|---|---|
@@ -77,6 +84,10 @@ Eight vector layers, all on the Harris County AOI:
 | tiger_counties | Census TIGER | 4269 | polygons |
 | usgs_gauge_locations | USGS Water Data | 4326 | points |
 | usgs_wbd_huc12 | USGS Watershed Boundary Dataset | 4326 | polygons |
+
+**usgs_gauge_daily** (table, no geometry): `value` → DOUBLE and
+`time` → DATE, sorted by `monitoring_location_id, parameter_code,
+statistic_id, time`, all from config 11's `silver:` keys.
 
 Not in this step: usfs_wildfire and usgs_gauge_series_catalog (tables, no
 geometry) and the NLCD land cover raster (a COG, not GeoParquet).
@@ -139,6 +150,9 @@ grow slightly or show noise.
 - **Overture** moved to release `2026-10-21.0`: 1,989,859 rows, bronze
   231.8 MB, silver 231.4 MB, ~54× faster.
 - **Gauge locations** silver is now 23.1 KB, with the float32 bbox.
+- **Gauge daily values** (Oct 24): 853,804 rows, bronze 20.0 MB, silver
+  20.1 MB. Casting and sorting a table doesn't shrink it, and there's no
+  spatial query to speed up; the gain is typed columns.
 
 ## Lessons
 
@@ -168,7 +182,8 @@ grow slightly or show noise.
 
 ## Not done here
 
-Later silver steps: type casting (gauge location columns are text),
+Later silver steps: type casting (gauge location columns are text; the
+daily values are cast),
 FEMA `firmzone` cleanup, and geometry repair: HCAD has 118 and FEMA 16
 invalid geometries, the same as in bronze (ogr2ogr reported an
 `organizePolygons()` warning for HCAD at ingest). Matt's original

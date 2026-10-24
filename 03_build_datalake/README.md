@@ -32,7 +32,9 @@ data/silver/                       ← unchanged; the pipeline's build output
 ```
 
 DuckLake **copies** the silver data into `data/lake/`, so the lake is a
-second, managed copy (about 700 MB here). Everything downstream reads
+second, managed copy: about 0.7 GB of current data, plus the files
+older snapshots still use until `expire` removes them (1.9 GB on disk
+on Oct 24). Everything downstream reads
 the lake by name; the silver files remain what the pipeline produces.
 Both `data/catalog/` and `data/lake/` are covered by `.gitignore`.
 
@@ -49,7 +51,8 @@ Used by this step (elsewhere in the repo):
 - `.claude/skills/03-set-up-ducklake/`, `03-refresh-a-table/`,
   `03-time-travel/`: the agent skills
 - `scripts/03_build_datalake.sh`: the same steps without the agent (setup,
-  refresh, history, rollback)
+  refresh, history, rollback), plus snapshot expiry (`expire`)
+- `configs/_lake.yaml`: `snapshot_retention_days`, read by `expire`
 - `scripts/lake_ui.sh`: opens the DuckDB UI with the lake attached
 - `scripts/lake.sh`: opens a terminal DuckDB session with the lake attached
 - `configs/_aoi.yaml`: `silver_crs` and `measure_crs`, read by both lake
@@ -87,11 +90,13 @@ affected, but **time travel and rollback only reach back 30 days**. Use
 
 ## Tables
 
-The eight silver vector layers, registered under their file names:
-`silver_overture_buildings`, `silver_hcad_parcels`, `silver_fema_nfhl`,
-`silver_census_tracts`, `silver_tiger_counties`,
+Nine tables, registered under their silver file names. The eight vector
+layers: `silver_overture_buildings`, `silver_hcad_parcels`,
+`silver_fema_nfhl`, `silver_census_tracts`, `silver_tiger_counties`,
 `silver_usgs_gauge_locations`, `silver_usace_nsi_structures`,
-`silver_usgs_wbd_huc12`.
+`silver_usgs_wbd_huc12`. And one table without geometry,
+`silver_usgs_gauge_daily` (daily gauge values, 2015 to today), created by
+its first `refresh`.
 
 ## Decisions
 
@@ -132,6 +137,9 @@ The break-and-recover drill, as recorded in the lake's history:
 | 11 | Rollback: snapshot 9's contents restored as a new commit |
 | 12 | Buildings refreshed to Overture release `2026-10-21.0` (+4,222 rows) |
 | 13 | Gauge locations rebuilt with the bbox rule (float32 bbox) |
+| 14–19 | First nightly-style run (by hand, Oct 23): buildings, parcels, FEMA, tracts, counties and HUC12 refreshed once to start the checksum records; row counts unchanged |
+| 20 | `silver_usgs_gauge_daily` created: 496,795 rows, 2020 to today |
+| 21 | Gauge daily values backfilled to 2015: 853,804 rows |
 
 The rollback didn't rewrite history: snapshot 10, the mistake, is still
 on record and can still be queried. Snapshot 11 still holds the old

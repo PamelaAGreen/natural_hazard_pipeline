@@ -56,6 +56,11 @@ from `_aoi.yaml`. For every layer it:
   timestamp doesn't change and the later steps know there's nothing new.
 - **Logs** the date, layer, row count (or pixel size) and native CRS to
   `data/bronze/ingest_bronze.log`, marking unchanged runs.
+- **Sends `USGS_API_KEY`** to the USGS Water Data API (09, 10, 11). It
+  comes from the environment or, if that's not set, from the one
+  `USGS_API_KEY=` line of `.env` in the repo root (the file is never
+  sourced). Copy `.env.example` to `.env` and add your key; `.env` is
+  gitignored. Without a key, the API allows only a few requests an hour.
 
 Configs 07 and 08 (Matt's Python rasters) are listed but not run; they
 need extra packages and fixes first.
@@ -81,23 +86,40 @@ All on the Harris County AOI.
 | 06 | tiger_counties | Census TIGER | ogr2ogr | 4269 | 8 |
 | 09 | usgs_gauge_locations | USGS Water Data OGC API | ogr2ogr | 4326 | 158 |
 | 10 | usgs_gauge_series_catalog | USGS Water Data OGC API | ogr2ogr | table | 576 |
+| 11 | usgs_gauge_daily (2015 → today) | USGS Water Data OGC API (daily) | curl + ogr2ogr | table | 853,804 |
 | 12 | usace_nsi_structures | USACE National Structure Inventory API | curl + ogr2ogr | 4326 | 1,948,768 |
 | 13 | usgs_wbd_huc12 | USGS WBD ArcGIS REST | ogr2ogr | 4326 | 83 |
 | 14 | mrlc_land_cover (2025) | MRLC Annual NLCD | curl + gdal_translate | Albers (WGS84) | 3396 × 2536 px |
 
-01–06 are Matt's; 09–14 are mine; 11 (daily gauge values) is configured
-but not landed yet. Matt's raster pipelines (Landsat heat,
+01–06 are Matt's; 09–14 are mine. Matt's raster pipelines (Landsat heat,
 nClimGrid) are left for later.
 
 ## Decisions for my layers
 
-**USGS gauges (09, 10).** USGS WaterServices retires between Nov 2026
-and Feb 2027, so both configs use the replacement OGC API
-(`api.waterdata.usgs.gov/ogcapi/v1`) through GDAL's OAPIF driver.
-Locations and time series are separate files to keep the location file
-small: 09 holds stream gauges only (`site_type_code = 'ST'`), and 10
-holds discharge and gage height series (`00060`, `00065`) with geometry
-dropped (`-nlt NONE`). They join on the full ID, e.g. `USGS-08067500`.
+**USGS gauges (09, 10, 11).** USGS WaterServices retires between Nov
+2026 and Feb 2027, so all three configs use the replacement OGC API
+(`api.waterdata.usgs.gov/ogcapi/v1`). Geometry lives only in 09; the
+other two are tables, so the points aren't repeated on every row.
+
+- **09 locations:** the stream gauges (`site_type_code = 'ST'`) in the
+  AOI, as points, read through GDAL's OAPIF driver.
+- **10 series catalog:** one row per series (a parameter and statistic
+  at one site) for discharge and gage height (`00060`, `00065`), also
+  through OAPIF, with geometry dropped (`-nlt NONE`). Renamed from
+  "gauge time series": it lists the series, it doesn't hold their values.
+- **11 daily values:** one row per day per series, from 2015 to today.
+  OAPIF can't send this collection's filters to the server (see Lessons),
+  so the script curls the items URL directly: one request per year per
+  parameter, failing the run if a response has a `next` link (more rows
+  than one page). Nightly, it re-downloads the last 90 days and replaces
+  them on `(time_series_id, time)`, because recent values are provisional
+  and get revised. Moving the config's start date earlier backfills the
+  missing years on the next run. `value` and `time` arrive as text;
+  silver casts them.
+
+They join on the full agency-prefixed ID, e.g. `USGS-08067500`: 11 and
+10 to 09 on `monitoring_location_id = id`, and 11 to 10 on
+`time_series_id`.
 
 **NSI structures (12).** One API request with the AOI as a closed bbox
 ring replaces the old per-county loop. The server rejects HEAD requests
@@ -145,8 +167,13 @@ nodata 250, and the 16-class legend embedded in the `.tif`. Result:
   (+0.2%) with the same columns.
 - **The same source usually gives the same file.** Re-landing unchanged
   data produced byte-identical files for most layers, which is what lets
-  the script skip unchanged layers. API sources (the gauge time series)
-  can change from day to day.
+  the script skip unchanged layers. API sources (the gauge series
+  catalog) can change from day to day.
+- **GDAL's OAPIF driver doesn't send every filter to the server.** For
+  the daily values, `IN (...)` was filtered locally after downloading
+  every parameter, and a date range went out as two open-ended
+  `datetime=` parameters. Check the URL GDAL actually requests
+  (`--debug on`) before trusting a filter.
 - **Correct the config when the data disagrees.** FEMA turned out to be
   EPSG:4269 shapefiles, not 4326 geodatabase as first written.
 - **`firmzone` is never null, but it isn't clean either.** 0.22% are

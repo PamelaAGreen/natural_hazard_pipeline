@@ -251,7 +251,13 @@ scripts/03_build_datalake.sh setup                              # Prompt 1
 scripts/03_build_datalake.sh refresh silver_census_tracts       # Prompt 3
 scripts/03_build_datalake.sh history
 scripts/03_build_datalake.sh rollback silver_census_tracts 9    # Prompt 5
+scripts/03_build_datalake.sh expire --dry-run                   # what expiry would remove
+scripts/03_build_datalake.sh expire                             # expire old snapshots, delete their files
 ```
+
+`refresh` creates a table on its first load if it isn't in the lake yet.
+`expire` reads `snapshot_retention_days` (30) from `configs/_lake.yaml`;
+after it runs, time travel and rollback only reach back that far.
 
 The script behaves differently from the skill in two places:
 
@@ -263,4 +269,5 @@ The script behaves differently from the skill in two places:
   committed. To practice the break and the rollback, use the skill or the
   practice catalog in Prompt 6.
 
-`refresh_lake.sh` in the repo root runs `refresh` for each nightly table.
+`refresh_lake.sh` in the repo root runs `refresh` for each nightly table,
+then `expire`.

@@ -16,6 +16,8 @@ approving it.
   `.claude/skills/01-run-a-pipeline/SKILL.md`.
 - Configs in `configs/`, including `_template.yaml` and `_aoi.yaml`.
 - `.gitignore` lists `.venv/`, `data/`, `.DS_Store` and `.env`.
+- For the USGS layers (09, 10, 11): copy `.env.example` to `.env` and add
+  a free USGS API key after `USGS_API_KEY=`.
 - `duckdb-cli` installed in `mgis`
   (`mamba install -n mgis -c conda-forge duckdb-cli`).
 
@@ -150,6 +152,48 @@ monitoring_location_id values match id in the locations file.
 **Expect:** several series per gauge (~576 rows); `begin` and `end`
 arrive as timestamps.
 
+## Prompt 6.5 — USGS gauge daily values (11)
+
+Added after the other layers, so it's numbered 6.5 to keep the prompts
+below in step with their configs.
+
+```
+Use the 01-add-a-pipeline skill to create configs/11_usgs_gauge_daily.yaml.
+YAML only. Use ogr2ogr.
+
+Source: the USGS Water Data OGC API daily values collection, for the
+gauges in the AOI, parameters 00060 and 00065. Before writing the YAML,
+probe it read-only: confirm the collection name, its fields, how to
+filter by date range, and how many rows one year returns for the AOI.
+Also check which URL GDAL's OAPIF driver actually requests for the
+filters (--debug on).
+
+Range 2015-01-01 to the present (open end), refresh_window_days: 90.
+Drop geometry (-nlt NONE); join to 09 on monitoring_location_id. Keep
+all three statistics. One request per year per parameter, and the run
+must fail if a response has a "next" link. Add silver: keys for the
+casts (value to DOUBLE, time to DATE) and the sort order. Show me the
+YAML before saving.
+```
+
+Then land it and carry it through:
+
+```
+Plan first. Add a usgs_gauge_daily method to scripts/01_ingest_bronze.sh:
+no bronze file -> one request per year per parameter from the config's
+start to today; otherwise the last refresh_window_days, merged into
+bronze on (time_series_id, time); and if the config's start is earlier
+than the oldest day in bronze, backfill the missing years. USGS_API_KEY
+from .env. Same safe replace, unchanged check and log line as the other
+layers. Then run 01, 02 and 03 for this layer only and show me the
+bronze, silver and lake row counts.
+```
+
+**Expect:** about 70–74k rows per year; 853,804 rows for 2015 to
+2026-10-23 (63 sites, 222 series). OAPIF sends neither the parameter
+list nor the date range to the server properly, which is why the script
+reads the items URL directly.
+
 ## Prompt 7 — USACE NSI structures (12)
 
 ```
@@ -259,9 +303,9 @@ whether it has a geometry column. One table. Use DuckDB. Show the
 command first.
 ```
 
-**Should happen:** ten files, counts matching the README table, geometry
-on all except wildfire and gauge time series. HCAD's geometry column is
-`Shape`. Screenshot it.
+**Should happen:** eleven files, counts matching the README table,
+geometry on all except wildfire, the gauge series catalog and gauge daily
+values. HCAD's geometry column is `Shape`. Screenshot it.
 
 ## Prompt 11 — Cold-test rehearsal (you, not Claude)
 
@@ -332,6 +376,7 @@ config and `_aoi.yaml`. Run from the repo root with `mgis` active:
 ```bash
 scripts/01_ingest_bronze.sh list                  # every layer, its config and method
 scripts/01_ingest_bronze.sh census_tracts         # land one layer
+scripts/01_ingest_bronze.sh usgs_gauge_daily      # first run, then the last 90 days (+ backfill)
 scripts/01_ingest_bronze.sh all                   # land every layer (large downloads)
 scripts/01_ingest_bronze.sh latest                # Overture releases on S3, newest and pinned
 scripts/01_ingest_bronze.sh describe places/place # Overture columns for a theme/type
@@ -339,3 +384,9 @@ scripts/01_ingest_bronze.sh describe places/place # Overture columns for a theme
 
 Each run writes to `data/_tmp/` first, keeps the old bronze file if the
 new one is identical, and logs to `data/bronze/ingest_bronze.log`.
+
+`usgs_gauge_daily` downloads everything from the config's start on its
+first run; after that, each run re-downloads the last 90 days and merges
+them in, and backfills any years before the oldest day in bronze if the
+start date has moved earlier. The USGS layers read `USGS_API_KEY` from
+`.env` (see Setup).

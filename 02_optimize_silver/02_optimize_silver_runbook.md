@@ -27,10 +27,11 @@ bronze files in data/bronze/ have a geometry column. Do not run anything.
 ```
 
 **Should happen:** the card echoed accurately (this catches a model that
-will later invent numbers). Ten bronze Parquet files: eight with geometry
-(overture_buildings, hcad_parcels, fema_nfhl, census_tracts,
+will later invent numbers). Eleven bronze Parquet files: eight with
+geometry (overture_buildings, hcad_parcels, fema_nfhl, census_tracts,
 tiger_counties, usgs_gauge_locations, usace_nsi_structures,
-usgs_wbd_huc12) and two without (usfs_wildfire, usgs_gauge_series_catalog).
+usgs_wbd_huc12) and three without (usfs_wildfire,
+usgs_gauge_series_catalog, usgs_gauge_daily).
 
 ## Prompt 1 — The easy one first (already 4326)
 
@@ -246,8 +247,12 @@ Run from the repo root with `mgis` active:
 scripts/02_optimize_silver.sh fema_nfhl cold_test        # write to a test folder
 scripts/02_optimize_silver.sh --force hcad_parcels       # overwrite data/silver/
 scripts/02_optimize_silver.sh --force --if-changed hcad_parcels   # skip if bronze unchanged
+scripts/02_optimize_silver.sh --force usgs_gauge_daily   # a table: casts and sort from config 11
 ```
 
 It reads the AOI and `silver_crs` from `configs/_aoi.yaml`, applies the
 bbox rule, writes safely (the old file stays until the new one checks
 out), and prints row counts, sizes and a timed windowed query.
+
+For a table (no geometry), it casts and sorts by the `silver:` keys in
+the layer's config instead, with no Hilbert sort, bbox or timed query.
