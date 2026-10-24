@@ -18,4 +18,5 @@ scripts/01_ingest_bronze.sh usfs_wildfire
 scripts/01_ingest_bronze.sh tiger_counties
 scripts/01_ingest_bronze.sh usgs_gauge_locations
 scripts/01_ingest_bronze.sh usgs_gauge_series_catalog
+scripts/01_ingest_bronze.sh usgs_gauge_daily
 scripts/01_ingest_bronze.sh usgs_wbd_huc12

@@ -52,8 +52,11 @@
 #
 # Settings you can change without editing the script:
 #   S3_REGION      Region of the Overture S3 bucket (default us-west-2).
-#   USGS_API_KEY   If set, sent to the USGS Water Data API (configs 09
-#                  and 10) as the X-Api-Key header. Never put it in a config.
+#   USGS_API_KEY   If set, sent to the USGS Water Data API (configs 09,
+#                  10 and 11) as the X-Api-Key header. If it isn't set in
+#                  the environment, the USGS_API_KEY= line of .env in the
+#                  repo root is used (only that line is read; .env is
+#                  never sourced). Never put it in a config.
 #
 # Values come from the configs and configs/_aoi.yaml; nothing about a
 # source is typed here. Configs 07 and 08 (tool: python) are not run by
@@ -67,6 +70,14 @@ CONFIG_DIR="configs"
 AOI_FILE="${CONFIG_DIR}/_aoi.yaml"
 TMP_DIR="data/_tmp"
 LOG_FILE="data/bronze/ingest_bronze.log"
+
+# USGS API key: the environment wins; otherwise the USGS_API_KEY= line of
+# .env, with surrounding quotes and a trailing CR removed
+if [[ -z "${USGS_API_KEY:-}" && -f .env ]]; then
+  USGS_API_KEY=$(sed -n 's/^USGS_API_KEY=//p' .env | tail -1 | tr -d '\r')
+  USGS_API_KEY="${USGS_API_KEY%\"}"; USGS_API_KEY="${USGS_API_KEY#\"}"
+  USGS_API_KEY="${USGS_API_KEY%\'}"; USGS_API_KEY="${USGS_API_KEY#\'}"
+fi
 
 # Every download: fail on HTTP errors, follow redirects, retry 3 times
 CURL=(curl --fail -L --retry 3 --retry-delay 10)
@@ -327,7 +338,7 @@ land_oapif() {
     extra=(-nlt NONE)   # table output: geometry dropped at landing
   fi
   if [[ -n "${USGS_API_KEY:-}" ]]; then
-    echo "Using USGS_API_KEY from the environment"
+    echo "Using USGS_API_KEY"
     export GDAL_HTTP_HEADERS="X-Api-Key: ${USGS_API_KEY}"
   fi
   ogr2ogr -f Parquet "$tmp" "OAPIF:${url}" "$src_layer" \
@@ -339,7 +350,103 @@ land_oapif() {
   finish_vector "$layer" "$cfg" "$tmp" "$out"
 }
 
-# 11: NSI API, AOI as a closed lon,lat ring; the server rejects HEAD, so
+# 11: USGS daily values from the OGC API items URL, read as plain GeoJSON
+# (not OAPIF: it can't send these filters; see the config notes). No
+# bronze file yet: one request per year per parameter from the start of
+# filter.datetime to today. Otherwise: one request per parameter for the
+# last refresh_window_days, merged into bronze on (time_series_id, time).
+# Any response with a "next" link fails the run (rows would be missing).
+land_usgs_daily() {
+  local layer="$1" cfg="$2" url codes limit range start window out tmp today
+  url=$(cfg_require "$cfg" source url)
+  codes=$(cfg_require "$cfg" source parameter_code)
+  limit=$(cfg_require "$cfg" source limit)
+  range=$(cfg_require "$cfg" filter datetime)
+  window=$(cfg_require "$cfg" filter refresh_window_days)
+  require_aoi_bbox "$cfg"
+  start="${range%%/*}"
+  [[ "${range#*/}" == ".." ]] || die "$cfg: filter.datetime must have an open end (start/..); got $range"
+  [[ "$start" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "$cfg: filter.datetime start is not YYYY-MM-DD: $start"
+  [[ "$window" =~ ^[0-9]+$ ]] || die "$cfg: filter.refresh_window_days is not a number: $window"
+  out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
+  today=$(date +%F)
+  require_absent "$tmp"
+
+  # Date ranges to request, as label|start|end
+  local ranges=() y first_year this_year s e
+  if [[ -f "$out" ]]; then
+    s=$(date -v-"${window}"d +%F)
+    echo "Bronze exists: refreshing the last ${window} days (${s} to ${today})"
+    ranges=("window|${s}|${today}")
+  else
+    first_year="${start%%-*}"
+    this_year=$(date +%Y)
+    echo "No bronze file: full download from ${start} to ${today}"
+    for (( y = first_year; y <= this_year; y++ )); do
+      s="${y}-01-01"; e="${y}-12-31"
+      if [[ $y -eq $first_year ]]; then s="$start"; fi
+      if [[ $y -eq $this_year ]]; then e="$today"; fi
+      ranges+=("${y}|${s}|${e}")
+    done
+  fi
+
+  # One request per range per parameter, each converted to its own piece
+  local pieces=() downloads=() r label code json piece
+  for r in "${ranges[@]}"; do
+    IFS='|' read -r label s e <<<"$r"
+    for code in ${codes//,/ }; do
+      json="${TMP_DIR}/${layer}_${label}_${code}.json"
+      piece="${TMP_DIR}/${layer}_${label}_${code}.parquet"
+      require_absent "$json" "$piece"
+      echo "Downloading parameter ${code}, ${s} to ${e}"
+      usgs_curl "${url}?f=json&limit=${limit}&bbox=${WEST},${SOUTH},${EAST},${NORTH}&parameter_code=${code}&datetime=${s}/${e}" "$json"
+      downloads+=("$json")
+      [[ "$(jq '[.links[]?.rel] | index("next") != null' "$json")" == "false" ]] \
+        || die "$json has a \"next\" link: more than ${limit} rows in one request, so rows would be missing. Bronze file left untouched."
+      ogr2ogr -f Parquet "$piece" "GeoJSON:${json}" -nlt NONE \
+        -oo DATE_AS_STRING=YES -oo ARRAY_AS_STRING=YES \
+        -lco COMPRESSION=ZSTD
+      downloads+=("$piece")
+      pieces+=("'${piece}'")
+    done
+  done
+
+  # Merge into the temp output; ordered by the key so identical data
+  # writes identical bytes
+  local list
+  list=$(IFS=,; echo "${pieces[*]}")
+  if [[ -f "$out" ]]; then
+    duckdb -c "COPY (
+      WITH new AS (SELECT * FROM read_parquet([${list}], union_by_name = true))
+      SELECT * FROM (
+        SELECT o.* FROM read_parquet('${out}') AS o
+        ANTI JOIN new AS n ON o.time_series_id = n.time_series_id AND o.time = n.time
+        UNION ALL BY NAME
+        SELECT * FROM new
+      )
+      ORDER BY time_series_id, time
+    ) TO '${tmp}' (FORMAT parquet, COMPRESSION zstd);"
+  else
+    duckdb -c "COPY (
+      SELECT * FROM read_parquet([${list}], union_by_name = true)
+      ORDER BY time_series_id, time
+    ) TO '${tmp}' (FORMAT parquet, COMPRESSION zstd);"
+  fi
+  finish_vector "$layer" "$cfg" "$tmp" "$out" "${downloads[@]}"
+}
+
+# curl for the USGS API: the key, if there is one, is read by curl as a
+# header from stdin, so it never appears in a URL or the process list
+usgs_curl() {
+  local url="$1" dest="$2"
+  if [[ -n "${USGS_API_KEY:-}" ]]; then
+    printf 'X-Api-Key: %s\n' "$USGS_API_KEY" | "${CURL[@]}" -sS -H @- -o "$dest" "$url"
+  else
+    "${CURL[@]}" -sS -o "$dest" "$url"
+  fi
+}
+
+# 12: NSI API, AOI as a closed lon,lat ring; the server rejects HEAD, so
 # curl the feature stream first, then read it as GeoJSONSeq
 land_nsi() {
   local layer="$1" cfg="$2" url ring geojsonl out tmp
@@ -355,7 +462,7 @@ land_nsi() {
   finish_vector "$layer" "$cfg" "$tmp" "$out" "$geojsonl"
 }
 
-# 12: ArcGIS REST query, AOI as an envelope in the URL, read as ESRIJSON
+# 13: ArcGIS REST query, AOI as an envelope in the URL, read as ESRIJSON
 land_esrijson() {
   local layer="$1" cfg="$2" url query out tmp
   url=$(cfg_require "$cfg" source url)
@@ -368,7 +475,7 @@ land_esrijson() {
   finish_vector "$layer" "$cfg" "$tmp" "$out"
 }
 
-# 13: CONUS ZIP downloaded first (the .tif inside is deflated, so it
+# 14: CONUS ZIP downloaded first (the .tif inside is deflated, so it
 # can't be windowed remotely), windowed to the AOI as a COG, then the
 # four-item run checklist from the config notes
 land_mrlc() {
@@ -424,6 +531,7 @@ method_for() {
     tiger_counties)        echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;
     usgs_gauge_locations)  echo "land_oapif|ogr2ogr OAPIF, -spat AOI, -where" ;;
     usgs_gauge_series_catalog) echo "land_oapif|ogr2ogr OAPIF, -spat AOI, -where, -nlt NONE" ;;
+    usgs_gauge_daily)      echo "land_usgs_daily|curl GeoJSON per year, then last N days; DuckDB merge" ;;
     usace_nsi_structures)  echo "land_nsi|curl fmt=fs to data/_tmp, ogr2ogr GeoJSONSeq" ;;
     usgs_wbd_huc12)        echo "land_esrijson|ogr2ogr ESRIJSON query, AOI envelope" ;;
     mrlc_land_cover)       echo "land_mrlc|curl ZIP to data/_tmp, gdal_translate COG, checklist" ;;

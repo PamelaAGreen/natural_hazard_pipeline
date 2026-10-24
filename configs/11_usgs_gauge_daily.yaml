@@ -1,21 +1,24 @@
 name: usgs_gauge_daily
-description: USGS daily values (discharge and gauge height; max, min and mean) for stream gauges in the AOI, 2015-2025; tabular, joins to 09 for geometry.
+description: USGS daily values (discharge and gauge height; max, min and mean) for stream gauges in the AOI, 2020 to the present; tabular, joins to 09 for geometry.
 
 tool: ogr2ogr
 
 source:
-  url: https://api.waterdata.usgs.gov/ogcapi/v1/collections/daily/items   # OGC API - Features items endpoint, read as plain GeoJSON (not OAPIF; see notes); no API key
+  url: https://api.waterdata.usgs.gov/ogcapi/v1/collections/daily/items   # OGC API - Features items endpoint, read as plain GeoJSON (not OAPIF; see notes)
   parameter_code: "00060,00065"   # quoted: leading zeros matter. 00060 = discharge (ft^3/s), 00065 = gauge height (ft)
   limit: 50000                    # page size per request; the API's numberMatched is null, so completeness is checked by the absence of a "next" link
-  # Query params built at run time, ONE request per calendar year per parameter
-  # (11 years x 2 codes = 22 requests):
-  #   f=json&limit={limit}&bbox=W,S,E,N&parameter_code=<one code>&datetime=<year>-01-01/<year>-12-31
+  # Query params built at run time, one request per parameter:
+  #   f=json&limit={limit}&bbox=W,S,E,N&parameter_code=<one code>&datetime=<start>/<end>
+  # First run (no bronze file): one request per calendar year per parameter,
+  #   from the start of filter.datetime to today.
+  # Later runs: one request per parameter for the last refresh_window_days.
   # Each response: curl --fail to data/_tmp/, then ogr2ogr reads it as GeoJSON
-  # with -nlt NONE and appends to one output file (see notes).
+  # with -nlt NONE; DuckDB merges the pieces (see notes).
 
 filter:
-  bbox: aoi                          # reads configs/_aoi.yaml; sent as the bbox query param, not -spat
-  datetime: 2015-01-01/2025-12-31    # fixed range; split into calendar years at run time
+  bbox: aoi                    # reads configs/_aoi.yaml; sent as the bbox query param, not -spat
+  datetime: 2020-01-01/..      # open end (OGC notation): up to the day of the run
+  refresh_window_days: 90      # nightly: re-download this many days and replace them in bronze
 
 output:
   dir: data/bronze
@@ -26,6 +29,10 @@ crs:
   storage: none
   native: none   # API serves CRS84 points, but geometry is dropped at landing (-nlt NONE)
 
+silver:
+  cast: "value:DOUBLE,time:DATE"                                   # column:DuckDB type; CAST, so a bad value fails loudly
+  sort: "monitoring_location_id,parameter_code,statistic_id,time"  # no geometry: sorted by these, no Hilbert, bbox or CRS
+
 notes: >
   One row per day per time series (one parameter + statistic at one site).
   All three statistic_id values are kept at bronze: 00001 = daily max,
@@ -35,10 +42,20 @@ notes: >
   agency-prefixed id, e.g. USGS-08067500), and to 10_usgs_gauge_series_catalog
   on time_series_id. Geometry is dropped at landing because the points
   already exist in 09; the run step must add -nlt NONE.
-  value arrives as text (String), like every field in this API; cast it to
-  a number in silver. time is a date string (YYYY-MM-DD); cast in silver too.
-  qualifier can be null. Check approval_status in silver; recent values may
-  still be provisional and can be revised by USGS after landing.
+  value arrives as text (String), like every field in this API; silver
+  casts it to DOUBLE. time is a date string (YYYY-MM-DD); silver casts it
+  to DATE (see silver: above). In 2025 all 73,962 values cast to a number.
+  ogr2ogr reads each response with -oo DATE_AS_STRING=YES (time stays text,
+  as delivered) and -oo ARRAY_AS_STRING=YES. qualifier arrives as a JSON
+  list (e.g. ["ESTIMATED","REVISED"]) or null; as a string its type is the
+  same in every piece, so the pieces always merge. Check approval_status in
+  silver: recent values are often Provisional and USGS revises them, which
+  is why the nightly run re-downloads a window instead of only new days.
+  Nightly merge: rows already in bronze whose (time_series_id, time) is not
+  in the new download are kept; every downloaded row replaces or adds. A
+  row USGS deletes inside the window therefore stays in bronze (user
+  decision, 2026-10-24). Output is ordered by time_series_id, time so
+  identical data writes identical bytes.
   Why not GDAL's OAPIF driver (unlike 09 and 10): probed 2026-10-24 with
   GDAL 3.12.4. A -where "parameter_code IN (...)" is not sent to the server
   (GDAL would download every parameter in the AOI and filter locally), and a
@@ -55,14 +72,15 @@ notes: >
   Probe (2026-10-24, 2025, full AOI, limit=50000, single page each, no next
   link): 00060 = 43,732 rows from 43 sites (29.0 MB GeoJSON, 12.5 s);
   00065 = 30,230 rows from 56 sites (20.0 MB, 9.3 s). 73,962 rows for one
-  year. 2015-2025 should be roughly 0.8M rows if other years are similar;
-  not yet measured. The largest probed request (00060, 2025) is at 87% of
-  the 50,000 limit, so the next-link check matters.
-  Temp files: data/_tmp/usgs_gauge_daily_<year>_<code>.json, deleted only
-  after the bronze file is replaced. Expect about 0.5 GB of temp GeoJSON in
-  total if all 22 are kept until the end.
+  year, 2.08 MB as zstd Parquet. The largest probed request (00060, 2025)
+  is at 87% of the 50,000 limit, so the next-link check matters.
+  Estimates for 2020 to now (about 6.8 years): first run 14 requests,
+  about 330 MB GeoJSON, about 500k rows, about 14 MB bronze. Nightly: 2
+  requests, about 12 MB GeoJSON, about 18k rows replaced.
+  Temp files: data/_tmp/usgs_gauge_daily_<label>_<code>.json and .parquet,
+  deleted only after the bronze file is replaced.
   The bbox catches gauges just outside the county line, same as 09; that's
   acceptable at bronze.
-  A free USGS API key is needed for more than a few queries/hour; a full
-  run is 22 requests. The key goes in the environment (USGS_API_KEY),
-  never in this YAML.
+  A free USGS API key is needed for more than a few queries/hour. The key
+  goes in .env in the repo root (USGS_API_KEY=...) or the environment,
+  never in this YAML. 01_ingest_bronze.sh sends it as the X-Api-Key header.

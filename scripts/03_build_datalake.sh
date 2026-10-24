@@ -18,6 +18,7 @@
 #       the silver file's checksum matches the one recorded at the last
 #       refresh (data/catalog/refresh_checksums.tsv). Refused, with no
 #       commit, when the silver file has less than half the table's rows.
+#       Creates the table (one commit) if it isn't in the lake yet.
 #
 #   scripts/03_build_datalake.sh history
 #       List every snapshot in the lake.
@@ -142,19 +143,28 @@ case "$COMMAND" in
       exit 0
     fi
 
-    BEFORE=$(lake_value "SELECT count(*) FROM lake.${TABLE};")
-    FILE_ROWS=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('${FILE}');")
-    # Refuse a big drop before committing: usually a broken upstream
-    # file, not a real change, and the lake stays as it was
-    if [[ "$BEFORE" -gt 0 && $(( FILE_ROWS * 2 )) -lt "$BEFORE" ]]; then
-      echo "ERROR: ${FILE} has ${FILE_ROWS} rows; lake.${TABLE} has ${BEFORE}." >&2
-      echo "That's less than half, so the refresh was refused and nothing was committed." >&2
-      echo "Check the silver file and data/bronze/ingest_bronze.log." >&2
-      exit 1
-    fi
+    EXISTS=$(lake_value "SELECT count(*) FROM duckdb_tables()
+                         WHERE database_name = 'lake' AND table_name = '${TABLE}';")
+    if [[ "$EXISTS" -eq 0 ]]; then
+      # First load: nothing to compare against, so no half-rows guard
+      echo "lake.${TABLE} does not exist yet; creating it"
+      BEFORE=0
+      lake_sql "CREATE TABLE lake.${TABLE} AS SELECT * FROM read_parquet('${FILE}');"
+    else
+      BEFORE=$(lake_value "SELECT count(*) FROM lake.${TABLE};")
+      FILE_ROWS=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('${FILE}');")
+      # Refuse a big drop before committing: usually a broken upstream
+      # file, not a real change, and the lake stays as it was
+      if [[ "$BEFORE" -gt 0 && $(( FILE_ROWS * 2 )) -lt "$BEFORE" ]]; then
+        echo "ERROR: ${FILE} has ${FILE_ROWS} rows; lake.${TABLE} has ${BEFORE}." >&2
+        echo "That's less than half, so the refresh was refused and nothing was committed." >&2
+        echo "Check the silver file and data/bronze/ingest_bronze.log." >&2
+        exit 1
+      fi
 
-    # One statement = one commit: the table is never empty or half-loaded
-    lake_sql "CREATE OR REPLACE TABLE lake.${TABLE} AS SELECT * FROM read_parquet('${FILE}');"
+      # One statement = one commit: the table is never empty or half-loaded
+      lake_sql "CREATE OR REPLACE TABLE lake.${TABLE} AS SELECT * FROM read_parquet('${FILE}');"
+    fi
     AFTER=$(lake_value "SELECT count(*) FROM lake.${TABLE};")
     SNAP=$(lake_value "SELECT max(snapshot_id) FROM lake.snapshots();")
 

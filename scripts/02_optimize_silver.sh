@@ -17,6 +17,13 @@
 #      leaves any existing silver file untouched
 #   6. Checks: file sizes and a timed windowed query on bronze vs silver
 #
+# Tables (no geometry column in bronze): the layer's config must have a
+# silver: section with cast ("column:TYPE,...") and sort ("col,col,...").
+# Those columns are CAST (a bad value fails loudly), rows are sorted by
+# the sort columns, and the file is written with the same ZSTD and row
+# group settings. No Hilbert sort, bbox, CRS or windowed query. Steps 5
+# (temp file, row check) and the size check apply as for vector layers.
+#
 # bbox rule (same as the skill):
 #   - Transform needed: drop any existing bbox column, rebuild bbox in 4326.
 #   - No transform, one existing bbox column: if no row's bbox falls
@@ -129,10 +136,95 @@ q() {
 
 duckdb -c "INSTALL spatial;" > /dev/null   # no-op if already installed
 
+# ---- 5 (shared). Row counts must match before the file is moved into place ----
+check_and_move() {
+  local bronze_rows silver_rows
+  bronze_rows=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('$IN');")
+  silver_rows=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('$TMP_OUT');")
+  echo
+  echo "== Row counts (must match) =="
+  echo "bronze_rows=$bronze_rows  silver_rows=$silver_rows"
+  if [[ "$bronze_rows" != "$silver_rows" ]]; then
+    echo "Row counts differ; $OUT was not replaced." >&2
+    exit 1
+  fi
+  mv -f "$TMP_OUT" "$OUT"
+  echo "Wrote $OUT"
+}
+
+# ---- Reading a config (same reader as 01_ingest_bronze.sh) ----
+# cfg_value <config> <section> <key>; inline comments and surrounding
+# double quotes are removed
+cfg_value() {
+  awk -v sec="$2" -v key="$3" '
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function indent(s) { match(s, /^ */); return RLENGTH }
+    /^[^ \t#]/ { cur = $0; sub(/:.*/, "", cur) }
+    {
+      ind = indent($0)
+      if ((sec == "" && ind == 0) || (sec != "" && cur == sec && ind == 2)) {
+        line = trim($0)
+        if (index(line, key ":") == 1) {
+          val = substr(line, length(key) + 2)
+          sub(/[ \t]+#.*$/, "", val)
+          val = trim(val)
+          if (val ~ /^".*"$/) val = substr(val, 2, length(val) - 2)
+          print val; exit
+        }
+      }
+    }
+  ' "$1"
+}
+
 # ---- 1. Find the geometry column and any bbox-style columns ----
 GEOM=$(q "SELECT column_name FROM (DESCRIBE SELECT * FROM read_parquet('$IN'))
           WHERE column_type LIKE 'GEOMETRY%' LIMIT 1;")
-[[ -n "$GEOM" ]] || { echo "No geometry column found in $IN" >&2; exit 1; }
+
+# ---- Tables: no geometry, so cast and sort from the config's silver: ----
+if [[ -z "$GEOM" ]]; then
+  CFG=""
+  for c in configs/[0-9]*.yaml; do
+    if [[ "$(cfg_value "$c" "" name)" == "$LAYER" ]]; then CFG="$c"; break; fi
+  done
+  [[ -n "$CFG" ]] || { echo "No geometry column in $IN and no config with name: $LAYER" >&2; exit 1; }
+  CAST=$(cfg_value "$CFG" silver cast)
+  SORT=$(cfg_value "$CFG" silver sort)
+  if [[ -z "$CAST" || -z "$SORT" ]]; then
+    echo "No geometry column in $IN, and $CFG has no silver.cast and silver.sort." >&2
+    echo "Add them to the config to build silver for this table." >&2
+    exit 1
+  fi
+  echo "Table (no geometry): $CFG"
+
+  # "value:DOUBLE,time:DATE" -> CAST("value" AS DOUBLE) AS "value", ...
+  REPLACE_LIST=""
+  for pair in ${CAST//,/ }; do
+    [[ "$pair" =~ ^[A-Za-z_][A-Za-z0-9_]*:[A-Z][A-Z0-9_]*$ ]] || { echo "Bad silver.cast entry in $CFG: $pair" >&2; exit 1; }
+    REPLACE_LIST="${REPLACE_LIST:+$REPLACE_LIST, }CAST(\"${pair%%:*}\" AS ${pair#*:}) AS \"${pair%%:*}\""
+  done
+  ORDER_LIST=""
+  for col in ${SORT//,/ }; do
+    [[ "$col" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "Bad silver.sort column in $CFG: $col" >&2; exit 1; }
+    ORDER_LIST="${ORDER_LIST:+$ORDER_LIST, }\"$col\""
+  done
+  echo "Cast: $CAST"
+  echo "Sort: $SORT"
+
+  echo "Writing $TMP_OUT ..."
+  duckdb -c "
+COPY (
+  SELECT * REPLACE ($REPLACE_LIST)
+  FROM read_parquet('$IN')
+  ORDER BY $ORDER_LIST
+) TO '$TMP_OUT'
+  (FORMAT PARQUET, COMPRESSION $COMPRESSION, ROW_GROUP_SIZE $ROW_GROUP_SIZE);
+"
+  check_and_move
+  echo
+  echo "== File sizes =="
+  ls -lh "$IN" "$OUT"
+  exit 0
+fi
 
 BBOX_COLS=$(q "SELECT string_agg('\"' || column_name || '\"', ', ')
                FROM (DESCRIBE SELECT * FROM read_parquet('$IN'))
@@ -239,17 +331,7 @@ COPY (
 fi
 
 # ---- 5. Row counts must match before the file is moved into place ----
-BRONZE_ROWS=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('$IN');")
-SILVER_ROWS=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('$TMP_OUT');")
-echo
-echo "== Row counts (must match) =="
-echo "bronze_rows=$BRONZE_ROWS  silver_rows=$SILVER_ROWS"
-if [[ "$BRONZE_ROWS" != "$SILVER_ROWS" ]]; then
-  echo "Row counts differ; $OUT was not replaced." >&2
-  exit 1
-fi
-mv -f "$TMP_OUT" "$OUT"
-echo "Wrote $OUT"
+check_and_move
 
 # ---- 6. Checks ----
 echo
