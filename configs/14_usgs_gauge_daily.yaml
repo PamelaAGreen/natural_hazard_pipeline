@@ -1,0 +1,68 @@
+name: usgs_gauge_daily
+description: USGS daily values (discharge and gauge height; max, min and mean) for stream gauges in the AOI, 2015-2025; tabular, joins to 09 for geometry.
+
+tool: ogr2ogr
+
+source:
+  url: https://api.waterdata.usgs.gov/ogcapi/v1/collections/daily/items   # OGC API - Features items endpoint, read as plain GeoJSON (not OAPIF; see notes); no API key
+  parameter_code: "00060,00065"   # quoted: leading zeros matter. 00060 = discharge (ft^3/s), 00065 = gauge height (ft)
+  limit: 50000                    # page size per request; the API's numberMatched is null, so completeness is checked by the absence of a "next" link
+  # Query params built at run time, ONE request per calendar year per parameter
+  # (11 years x 2 codes = 22 requests):
+  #   f=json&limit={limit}&bbox=W,S,E,N&parameter_code=<one code>&datetime=<year>-01-01/<year>-12-31
+  # Each response: curl --fail to data/_tmp/, then ogr2ogr reads it as GeoJSON
+  # with -nlt NONE and appends to one output file (see notes).
+
+filter:
+  bbox: aoi                          # reads configs/_aoi.yaml; sent as the bbox query param, not -spat
+  datetime: 2015-01-01/2025-12-31    # fixed range; split into calendar years at run time
+
+output:
+  dir: data/bronze
+  file: bronze_usgs_gauge_daily.parquet
+  format: parquet   # tabular, no geometry — points live in 09_usgs_gauge_locations
+
+crs:
+  storage: none
+  native: none   # API serves CRS84 points, but geometry is dropped at landing (-nlt NONE)
+
+notes: >
+  One row per day per time series (one parameter + statistic at one site).
+  All three statistic_id values are kept at bronze: 00001 = daily max,
+  00002 = daily min, 00003 = daily mean. Aggregation and narrowing happen
+  in silver.
+  Joins to 09_usgs_gauge_locations on monitoring_location_id = id (full
+  agency-prefixed id, e.g. USGS-08067500), and to 10_usgs_gauge_timeseries
+  on time_series_id. Geometry is dropped at landing because the points
+  already exist in 09; the run step must add -nlt NONE.
+  value arrives as text (String), like every field in this API; cast it to
+  a number in silver. time is a date string (YYYY-MM-DD); cast in silver too.
+  qualifier can be null. Check approval_status in silver; recent values may
+  still be provisional and can be revised by USGS after landing.
+  Why not GDAL's OAPIF driver (unlike 09 and 10): probed 2026-10-24 with
+  GDAL 3.12.4. A -where "parameter_code IN (...)" is not sent to the server
+  (GDAL would download every parameter in the AOI and filter locally), and a
+  time range in -where is sent as two separate open-ended datetime= params
+  (2025-01-01T/.. and ../2025-12-31T), which the server may read as an
+  open-ended range back to the 1940s. OAPIF also pages 1,000 rows at a time.
+  The direct items URL with datetime=<start>/<end> and parameter_code works
+  cleanly server-side (both probed).
+  One request per year per parameter keeps each response in a single page.
+  The run must fail if any response has a "next" link (links[].rel ==
+  "next"): GDAL's GeoJSON reader takes only the page it is given, so a
+  missing next page would silently drop rows. Never raise the range per
+  request without re-checking this.
+  Probe (2026-10-24, 2025, full AOI, limit=50000, single page each, no next
+  link): 00060 = 43,732 rows from 43 sites (29.0 MB GeoJSON, 12.5 s);
+  00065 = 30,230 rows from 56 sites (20.0 MB, 9.3 s). 73,962 rows for one
+  year. 2015-2025 should be roughly 0.8M rows if other years are similar;
+  not yet measured. The largest probed request (00060, 2025) is at 87% of
+  the 50,000 limit, so the next-link check matters.
+  Temp files: data/_tmp/usgs_gauge_daily_<year>_<code>.json, deleted only
+  after the bronze file is replaced. Expect about 0.5 GB of temp GeoJSON in
+  total if all 22 are kept until the end.
+  The bbox catches gauges just outside the county line, same as 09; that's
+  acceptable at bronze.
+  A free USGS API key is needed for more than a few queries/hour; a full
+  run is 22 requests. The key goes in the environment (USGS_API_KEY),
+  never in this YAML.
