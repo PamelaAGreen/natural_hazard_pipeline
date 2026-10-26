@@ -52,6 +52,8 @@ from `_aoi.yaml`. For every layer it:
 - **Writes to `data/_tmp/` first,** checks the new file has rows (and, for
   rasters, opens and passes the config's checklist), and only then
   replaces the bronze file. A failure leaves the existing file untouched.
+  Its temp files go to `data/_tmp/failed/<timestamp>/`, as does any
+  leftover a later run finds, so a failed night never blocks the next.
 - **Keeps the old file if the new one is byte-identical,** so its
   timestamp doesn't change and the later steps know there's nothing new.
 - **Logs** the date, layer, row count (or pixel size) and native CRS to

@@ -5,7 +5,13 @@ import subprocess, sys
 @task(retries=2, retry_delay_seconds=120, task_run_name="{step_name}")
 def run(step_name: str, cmd: str):
     print(f"--- {step_name} ---")
-    subprocess.run(cmd, shell=True, check=True)   # check=True: loud failures
+    # Stream the script's stdout and stderr into the Prefect run log, line by line
+    proc = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+    for line in proc.stdout:
+        print(line.rstrip("\n"))
+    if proc.wait() != 0:                           # loud failures
+        raise subprocess.CalledProcessError(proc.returncode, cmd)
 
 @flow(log_prints=True)
 def nightly():

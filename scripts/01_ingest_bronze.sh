@@ -7,7 +7,7 @@
 # config and 01_ingest_bronze/01_ingest_bronze_runbook.md).
 #
 # Usage (run from the repo root, with duckdb, ogr2ogr, gdal_translate,
-# gdalinfo, curl and jq on your PATH):
+# gdalinfo, curl, jq and unzip on your PATH):
 #
 #   scripts/01_ingest_bronze.sh list
 #       Show every layer, its config and how it is landed.
@@ -43,8 +43,11 @@
 # Every layer is replaced safely: the new file is written to data/_tmp/
 # and checked (rows > 0; rasters must also open with gdalinfo) before it
 # replaces the bronze file. A failure leaves the bronze file untouched
-# and keeps the temp files for a look. Temp downloads are deleted only
-# after the bronze file is replaced. A new file that is byte-identical
+# and moves the layer's temp files to data/_tmp/failed/<timestamp>/ for
+# a look; a leftover found when a run starts is moved there too (under
+# its own modification time), so one failed night never blocks the
+# next. Temp downloads are deleted only after the bronze file is
+# replaced. A new file that is byte-identical
 # to the existing one is discarded and the old file kept, so its
 # modification time only changes when the data does. Each success
 # appends date, layer, row count (pixel size for rasters), "unchanged"
@@ -164,17 +167,46 @@ require_aoi_bbox() {
 
 # ---- Shared steps ----
 
-# Refuse to reuse leftovers from an earlier failed run
-require_absent() {
+# Temp files from a failed run are moved to data/_tmp/failed/<timestamp>/,
+# never deleted and never left in the way: the evidence is kept and the
+# next run starts clean. TRACKED holds the current layer's temp paths.
+FAILED_DIR="${TMP_DIR}/failed"
+TRACKED=()
+
+# move_to_failed <stamp> <file>: move one file to data/_tmp/failed/<stamp>/
+move_to_failed() {
+  local dest="${FAILED_DIR}/$1"
+  mkdir -p "$dest"
+  [[ ! -e "${dest}/$(basename "$2")" ]] || die "Cannot move $2: ${dest}/$(basename "$2") already exists"
+  mv "$2" "${dest}/"
+  echo "Moved $2 to ${dest}/"
+}
+
+# claim_temp <files...>: the current layer is about to write these paths.
+# A file already there is a leftover from a failed run: move it to
+# failed/, stamped with its modification time, and carry on.
+claim_temp() {
   local f
   for f in "$@"; do
-    [[ ! -e "$f" ]] || die "$f already exists, probably from a failed run. Look at it, then delete it and run again."
+    if [[ -e "$f" ]]; then
+      echo "Leftover from a failed run: $f"
+      move_to_failed "$(stat -f %Sm -t %Y%m%d_%H%M%S "$f")" "$f"
+    fi
+    TRACKED+=("$f")
   done
+}
+
+# show_head <file>: size, type and first 2000 bytes of a download that
+# isn't what was expected, so the error page shows up in the log
+show_head() {
+  echo "$1: $(wc -c < "$1" | tr -d ' ') bytes, $(file -b "$1"). First 2000 bytes:" >&2
+  head -c 2000 "$1" >&2
+  echo >&2
 }
 
 download() {
   local url="$1" dest="$2"
-  require_absent "$dest"
+  claim_temp "$dest"
   echo "Downloading $url"
   echo "         to $dest"
   "${CURL[@]}" -o "$dest" "$url"
@@ -240,7 +272,7 @@ land_duckdb_s3() {
   require_release "$url" "$cfg"
   require_aoi_bbox "$cfg"
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
-  require_absent "$tmp"
+  claim_temp "$tmp"
   duckdb -c "$SETUP
     COPY (
       SELECT *
@@ -260,7 +292,7 @@ land_hcad() {
   src_layer=$(cfg_require "$cfg" source layer)
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
   zip="${TMP_DIR}/$(basename "$url")"
-  require_absent "$tmp"
+  claim_temp "$tmp"
   download "$url" "$zip"
   ogr2ogr -f Parquet "$tmp" "/vsizip/${zip}/${gdb}" "$src_layer" \
     -lco COMPRESSION=ZSTD
@@ -276,15 +308,22 @@ land_fema() {
   src_layer=$(cfg_require "$cfg" source layer)
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
   part="${TMP_DIR}/${layer}.download"
-  require_absent "$tmp" "$part"
+  claim_temp "$tmp" "$part"
   echo "Downloading $url"
   final=$("${CURL[@]}" -o "$part" -w '%{url_effective}' "$url")
   final="${final%%\?*}"
   zip="${TMP_DIR}/$(basename "$final")"
-  [[ "$zip" == *.zip ]] || die "FEMA redirected to '$final', not a .zip; download kept at $part"
-  require_absent "$zip"
+  if [[ "$zip" != *.zip ]]; then
+    show_head "$part"
+    die "FEMA redirected to '$final', not a .zip"
+  fi
+  claim_temp "$zip"
   mv "$part" "$zip"
   echo "Saved as $zip"
+  if ! unzip -tq "$zip" > /dev/null; then
+    show_head "$zip"
+    die "$zip is not a valid ZIP"
+  fi
   ogr2ogr -f Parquet "$tmp" "/vsizip/${zip}/${shp}" "$src_layer" \
     -lco COMPRESSION=ZSTD
   finish_vector "$layer" "$cfg" "$tmp" "$out" "$zip"
@@ -297,7 +336,7 @@ land_vsizip_where() {
   src_layer=$(cfg_require "$cfg" source layer)
   where=$(cfg_require "$cfg" filter where)
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
-  require_absent "$tmp"
+  claim_temp "$tmp"
   ogr2ogr -f Parquet "$tmp" "/vsizip//vsicurl/${url}" "$src_layer" \
     -where "$where" \
     -lco COMPRESSION=ZSTD
@@ -312,7 +351,7 @@ land_xlsx() {
   where=$(cfg_require "$cfg" filter where)
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
   xlsx="${TMP_DIR}/$(basename "$url")"
-  require_absent "$tmp"
+  claim_temp "$tmp"
   download "$url" "$xlsx"
   duckdb -c "INSTALL excel; LOAD excel;
     COPY (
@@ -332,7 +371,7 @@ land_oapif() {
   where=$(cfg_require "$cfg" filter where)
   require_aoi_bbox "$cfg"
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
-  require_absent "$tmp"
+  claim_temp "$tmp"
   local extra=()
   if [[ "$(cfg_value "$cfg" output format)" == "parquet" ]]; then
     extra=(-nlt NONE)   # table output: geometry dropped at landing
@@ -387,7 +426,7 @@ land_usgs_daily() {
   [[ "$window" =~ ^[0-9]+$ ]] || die "$cfg: filter.refresh_window_days is not a number: $window"
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
   today=$(date +%F)
-  require_absent "$tmp"
+  claim_temp "$tmp"
 
   # Date ranges to request, as label|start|end
   local ranges=() line s e oldest="" last
@@ -416,7 +455,7 @@ land_usgs_daily() {
     for code in ${codes//,/ }; do
       json="${TMP_DIR}/${layer}_${label}_${code}.json"
       piece="${TMP_DIR}/${layer}_${label}_${code}.parquet"
-      require_absent "$json" "$piece"
+      claim_temp "$json" "$piece"
       echo "Downloading parameter ${code}, ${s} to ${e}"
       usgs_curl "${url}?f=json&limit=${limit}&bbox=${WEST},${SOUTH},${EAST},${NORTH}&parameter_code=${code}&datetime=${s}/${e}" "$json"
       downloads+=("$json")
@@ -484,7 +523,7 @@ land_nsi() {
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
   ring="${WEST},${SOUTH},${EAST},${SOUTH},${EAST},${NORTH},${WEST},${NORTH},${WEST},${SOUTH}"
   geojsonl="${TMP_DIR}/${layer}.geojsonl"
-  require_absent "$tmp"
+  claim_temp "$tmp"
   download "${url}?bbox=${ring}&fmt=fs" "$geojsonl"
   ogr2ogr -f Parquet "$tmp" "GeoJSONSeq:${geojsonl}" \
     -lco COMPRESSION=ZSTD
@@ -498,7 +537,7 @@ land_esrijson() {
   require_aoi_bbox "$cfg"
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
   query="where=1=1&geometry=${WEST},${SOUTH},${EAST},${NORTH}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=*&f=json"
-  require_absent "$tmp"
+  claim_temp "$tmp"
   ogr2ogr -f Parquet "$tmp" "ESRIJSON:${url}?${query}" \
     -lco COMPRESSION=ZSTD
   finish_vector "$layer" "$cfg" "$tmp" "$out"
@@ -517,7 +556,7 @@ land_mrlc() {
   aoi_crs=$(cfg_require "$AOI_FILE" "" crs)
   require_aoi_bbox "$cfg"
   zip="${TMP_DIR}/$(basename "$url")"
-  require_absent "$tmp"
+  claim_temp "$tmp"
   echo "Year: $year   AOI: W=$WEST N=$NORTH E=$EAST S=$SOUTH ($aoi_crs)"
   download "$url" "$zip"
   gdal_translate -of COG -co RESAMPLING=NEAREST -co COMPRESS=DEFLATE \
@@ -584,14 +623,20 @@ run_layer() {
   mkdir -p "$TMP_DIR" "$(dirname "$LOG_FILE")"
   echo "=== ${layer}  (${cfg}: ${method#*|}) ==="
   CURRENT_LAYER="$layer"
+  TRACKED=()
   "$fn" "$layer" "$cfg"
 }
 
-# Say clearly which layer failed and that bronze was not touched
+# Say clearly which layer failed and that bronze was not touched; move
+# its temp files to data/_tmp/failed/<now>/
 on_exit() {
-  local status=$?
+  local status=$? f stamp
   if [[ $status -ne 0 && -n "$CURRENT_LAYER" ]]; then
-    echo "FAILED: ${CURRENT_LAYER}. Its bronze file was not replaced; temp files (if any) are kept in ${TMP_DIR}/." >&2
+    stamp=$(date +%Y%m%d_%H%M%S)
+    for f in ${TRACKED[@]+"${TRACKED[@]}"}; do
+      if [[ -e "$f" ]]; then move_to_failed "$stamp" "$f"; fi
+    done
+    echo "FAILED: ${CURRENT_LAYER}. Its bronze file was not replaced; its temp files (if any) are in ${FAILED_DIR}/${stamp}/." >&2
   fi
 }
 trap on_exit EXIT
