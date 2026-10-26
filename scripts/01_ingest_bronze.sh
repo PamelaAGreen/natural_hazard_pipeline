@@ -82,8 +82,9 @@ if [[ -z "${USGS_API_KEY:-}" && -f .env ]]; then
   USGS_API_KEY="${USGS_API_KEY%\'}"; USGS_API_KEY="${USGS_API_KEY#\'}"
 fi
 
-# Every download: fail on HTTP errors, follow redirects, retry 3 times
-CURL=(curl --fail -L --retry 3 --retry-delay 10)
+# Every download: fail on HTTP errors, follow redirects, retry 3 times on
+# any error (connection resets too), no progress meter but errors shown
+CURL=(curl --fail -L -sS --retry 3 --retry-all-errors --retry-delay 10)
 
 # DuckDB setup for S3 GeoParquet: spatial for geometry, httpfs for S3
 SETUP="INSTALL spatial; LOAD spatial; INSTALL httpfs; LOAD httpfs; SET s3_region = '${S3_REGION}';"
@@ -630,13 +631,17 @@ run_layer() {
 # Say clearly which layer failed and that bronze was not touched; move
 # its temp files to data/_tmp/failed/<now>/
 on_exit() {
-  local status=$? f stamp
+  local status=$? f stamp moved=0
   if [[ $status -ne 0 && -n "$CURRENT_LAYER" ]]; then
     stamp=$(date +%Y%m%d_%H%M%S)
     for f in ${TRACKED[@]+"${TRACKED[@]}"}; do
-      if [[ -e "$f" ]]; then move_to_failed "$stamp" "$f"; fi
+      if [[ -e "$f" ]]; then move_to_failed "$stamp" "$f"; moved=$((moved + 1)); fi
     done
-    echo "FAILED: ${CURRENT_LAYER}. Its bronze file was not replaced; its temp files (if any) are in ${FAILED_DIR}/${stamp}/." >&2
+    if [[ $moved -gt 0 ]]; then
+      echo "FAILED: ${CURRENT_LAYER}. Its bronze file was not replaced; its temp files are in ${FAILED_DIR}/${stamp}/." >&2
+    else
+      echo "FAILED: ${CURRENT_LAYER}. Its bronze file was not replaced; it left no temp files." >&2
+    fi
   fi
 }
 trap on_exit EXIT
