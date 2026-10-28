@@ -6,3 +6,4 @@ data/
 cold_test/
 logs/
 __pycache__/
+reference/
