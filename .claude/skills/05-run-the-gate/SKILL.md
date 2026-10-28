@@ -56,13 +56,21 @@ COPY (SELECT * FROM read_parquet('data/silver/{table}.parquet')
 TO 'data/quarantine/{table}_{date}.parquet' (FORMAT PARQUET);
 ```
 
+A contract with no top-level `geometry:` section describes a table with
+no geometry column. For it, checks 2, 3 and 4 (validity, null geometry,
+extent) and the quarantine copy are skipped and reported `SKIP`; schema,
+volume and freshness still run. A contract with a `geometry:` section
+runs all six checks, as before.
+
 ## checks.sh structure
 
 ```
 for each contracts/*.yaml:
-    run checks 1-6
-    print:  table | check | expected | actual | PASS/FAIL
-    on any FAIL: write quarantine file if policy says so, set EXIT=1
+    run checks 1-6; if the contract has no geometry: section,
+        print checks 2-4 as SKIP instead of running them
+    print:  table | check | expected | actual | PASS/FAIL/SKIP
+    on any FAIL: write quarantine file if policy says so (geometry
+        contracts only), set EXIT=1
 print the summary table
 exit $EXIT          # nonzero stops the nightly run at the gate
 ```
@@ -73,7 +81,8 @@ promises as queries.
 
 ## The report (every run, same shape)
 
-- One table: every contract × every check, PASS/FAIL with the numbers
+- One table: every contract × every check, PASS/FAIL/SKIP with the numbers
+  (SKIP = the check does not apply to a table with no geometry)
 - On failure: the named rule ("silver_census_tracts: volume — expected ≥ 900, got 10"),
   the quarantine path if written, and the sentence that matters:
   "the gate stopped the run; the lake was never touched."
