@@ -1,4 +1,4 @@
-# Rules for AI agents in this repo (Week 1, no-fuss edition)
+# Rules for AI agents in this repo (no-fuss edition)
 
 Save this file as `.clinerules` and as `AGENTS.md` at the repo root.
 
