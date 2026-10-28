@@ -1,0 +1,29 @@
+# Contract for one table. Every line here is a promise the gate tests
+# nightly. If a promise stops being true on purpose, change it HERE.
+
+table: silver_tiger_counties
+description: The 8 metro-county polygons (TIGER2020) in EPSG:4326 as valid, non-null multipolygons, with a bbox for fast windowed queries.
+
+schema:                 # from DESCRIBE; only what downstream depends on
+  required_columns:
+    - {name: geometry, type: GEOMETRY}
+    - {name: bbox, type: STRUCT}
+    - {name: GEOID, type: VARCHAR}
+
+geometry:
+  crs: EPSG:4326        # the silver standard from week 2
+  validity: required    # invalid polygons give wrong answers, not errors
+  nulls: reject         # or: quarantine
+
+extent:
+  bbox: aoi             # from configs/_aoi.yaml — never typed coordinates
+  tolerance_deg: 1.0    # the 8 metro counties overhang the Harris-based AOI by up to 0.73 degrees (south) by design; still far tighter than wrong-CRS coordinates
+
+freshness:
+  max_age_hours: 87600  # 10 years; the source is the frozen TIGER2020 vintage and never changes, so this only catches a table that was never rebuilt
+
+volume:
+  min_rows: 8           # exact: the config lists 8 county GEOIDs
+
+on_violation: quarantine   # quarantine | halt — both stop the run;
+                           # quarantine also saves offending rows to data/quarantine/

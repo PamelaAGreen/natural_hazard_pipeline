@@ -1,0 +1,30 @@
+# Contract for one table. Every line here is a promise the gate tests
+# nightly. If a promise stops being true on purpose, change it HERE.
+
+table: silver_fema_nfhl
+description: FEMA flood hazard areas for Harris County in EPSG:4326 as valid, non-null multipolygons inside the AOI, with a bbox for fast windowed queries.
+
+schema:                 # from DESCRIBE; only what downstream depends on
+  required_columns:
+    - {name: geometry, type: GEOMETRY}
+    - {name: bbox, type: STRUCT}
+    - {name: FLD_AR_ID, type: VARCHAR}
+    - {name: FLD_ZONE, type: VARCHAR}
+
+geometry:
+  crs: EPSG:4326        # the silver standard from week 2
+  validity: required    # invalid polygons give wrong answers, not errors
+  nulls: reject         # or: quarantine
+
+extent:
+  bbox: aoi             # from configs/_aoi.yaml — never typed coordinates
+  tolerance_deg: 0.05   # a little slack for edge geometries
+
+freshness:
+  max_age_hours: 4320   # 180 days; # starting guess — revisit once the bronze log shows FEMA's real update cadence
+
+volume:
+  min_rows: 9725        # today's count is 10,806
+
+on_violation: quarantine   # quarantine | halt — both stop the run;
+                           # quarantine also saves offending rows to data/quarantine/
