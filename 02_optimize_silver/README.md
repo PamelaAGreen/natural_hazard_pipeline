@@ -4,8 +4,8 @@ Turn every vector bronze layer into an optimized silver layer: one CRS,
 one sort order, and storage settings chosen deliberately, then prove the
 improvement with numbers. Builds on the formats kit from Matt Forrest's
 SpatialLab, extended to my own layers and the rules I settled along the
-way. Matt's original kit is kept unedited for reference in
-reference/matt_kit/.
+way. Matt's original kit is kept locally for reference and is not in
+this repo.
 
 ## What silver means here
 

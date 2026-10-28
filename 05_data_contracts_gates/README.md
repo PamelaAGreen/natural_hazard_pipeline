@@ -3,7 +3,7 @@
 Promise what each silver table looks like, test those promises every
 night, and refuse to refresh the lake when one is broken. Builds on the
 contracts kit from Matt Forrest's SpatialLab; Matt's original kit is
-kept unedited for reference in `reference/matt_kit/`.
+kept locally for reference and is not in this repo.
 
 ## The idea
 

@@ -16,7 +16,7 @@ Use whichever suits you. Both read the same configs and write the same
 files.
 
 Built while working through Matt Forrest's SpatialLab (Modern GIS).
-Matt's original kit is kept unedited in `reference/matt_kit/`; the
+Matt's original kit is kept on my machine only, not in this repo; the
 versions here are adapted to this project.
 
 ## Status
@@ -82,11 +82,10 @@ spatial_pipeline_agent/
 ├── nightly_flow.py            ← the Prefect flow that runs the four steps (live scheduler)
 ├── run_nightly.sh             ← the cron version of the same run (fallback)
 ├── environment.yml            ← the mgis environment
-├── .env.example               ← the API keys the pipeline needs, without values
-└── reference/matt_kit/        ← Matt Forrest's original course kit, unedited
+└── .env.example               ← the API keys the pipeline needs, without values
 ```
 
-Not in git: `data/`, `logs/`, `cold_test/`, `.env`.
+Not in git: `data/`, `logs/`, `cold_test/`, `reference/`, `.env`.
 
 ## Setup (once)
 
@@ -218,6 +217,6 @@ distances).
 
 ## Credits
 
-The course structure, skills and the original scripts in
-`reference/matt_kit/` come from Matt Forrest's SpatialLab. The data comes
-from the public sources listed above.
+The course structure, skills and the original scripts come from Matt
+Forrest's SpatialLab (his original kit is kept locally, not in this repo).
+The data comes from the public sources listed above.
