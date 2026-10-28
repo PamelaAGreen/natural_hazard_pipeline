@@ -17,6 +17,8 @@ def run(step_name: str, cmd: str):
 def nightly():
     run("ingest",       "./ingest.sh")
     run("optimize",     "./optimize.sh")
+    # a broken promise is not a network hiccup: no retries
+    run.with_options(retries=0)("contract gate", "./checks.sh")
     run("refresh lake", "./refresh_lake.sh")
 
 if __name__ == "__main__":
