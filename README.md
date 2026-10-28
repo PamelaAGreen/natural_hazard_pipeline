@@ -1,0 +1,223 @@
+# spatial_pipeline_agent
+
+A spatial data pipeline for flood-risk analysis in the Houston area
+(Harris County, Texas). It downloads public data every night, turns it
+into analysis-ready GeoParquet, catalogs it in a versioned data lake, and
+refuses to update the lake when the data breaks its promises.
+
+The pipeline is built two ways side by side:
+
+- **Agentic:** Claude Code in VS Code, guided by rules, skills and
+  prompts that live in this repo.
+- **Scripted:** plain shell scripts that do the same steps without an
+  agent.
+
+Use whichever suits you. Both read the same configs and write the same
+files.
+
+Built while working through Matt Forrest's SpatialLab (Modern GIS).
+Matt's original kit is kept unedited in `reference/matt_kit/`; the
+versions here are adapted to this project.
+
+## Status
+
+**Foundations: complete.** The data is landed, stored, named, scheduled
+and trusted (steps 01 to 05 below).
+
+**Next:** gold layers built on this foundation: analysis,
+classification, web mapping and cloud deployment.
+
+## How the data flows
+
+```
+public sources ──▶ bronze ──▶ silver ──▶ gate ──▶ lake
+                  (raw,       (EPSG:4326,  (contract  (DuckLake catalog:
+                  native CRS)  optimized    checks)    names, snapshots,
+                               GeoParquet)             time travel)
+```
+
+| Layer | Where | What it is |
+|---|---|---|
+| **Bronze** | `data/bronze/` | the source data as landed, raw: native CRS, fields as delivered, saved as (Geo)Parquet (rasters as GeoTIFF) |
+| **Silver** | `data/silver/` | one Parquet file per layer: GeoParquet in EPSG:4326 with a `bbox` column, Hilbert-sorted over the area of interest, ZSTD (valid MULTIPOLYGONs, or POINTs for gauges and structures); the daily gauge values are a plain table |
+| **Lake** | `data/catalog/` and `data/lake/` | a DuckLake catalog over the silver tables, with every change kept as a snapshot |
+
+`data/` is not in git; the pipeline rebuilds it.
+
+## The Foundations steps
+
+Each step has its own folder with a `README.md` (what it does, the
+decisions behind it, results and lessons) and a runbook (the agent
+prompts, in order). Start there for the details.
+
+| Step | What it does | Folder | Script | Agent skills |
+|---|---|---|---|---|
+| **01 Ingest bronze** | Downloads every source into bronze, safely: an unchanged file is kept, a failed download never replaces a good file | [`01_ingest_bronze/`](01_ingest_bronze/) | `scripts/01_ingest_bronze.sh` | `.claude/skills/01-*` |
+| **02 Optimize silver** | Reprojects, repairs geometry and writes optimized GeoParquet | [`02_optimize_silver/`](02_optimize_silver/) | `scripts/02_optimize_silver.sh` | `02-write-optimal-geoparquet` |
+| **03 Build the data lake** | Registers silver in DuckLake: table names, snapshots, rollback | [`03_build_datalake/`](03_build_datalake/) | `scripts/03_build_datalake.sh` | `03-set-up-ducklake`, `03-refresh-a-table`, `03-time-travel` |
+| **04 Orchestration** | Runs the whole pipeline every night at 1 AM and makes failures visible | [`04_pipeline_orchestration/`](04_pipeline_orchestration/) | `scripts/04_pipeline_orchestration.sh` | `04-schedule-with-cron`, `04-stand-up-prefect`, `04-schedule-with-prefect`, `04-check-last-night` |
+| **05 Contracts and the gate** | Tests each silver table against its contract before the lake is refreshed | [`05_data_contracts_gates/`](05_data_contracts_gates/) | `checks.sh` | `05-write-a-contract`, `05-run-the-gate`, `05-wire-the-gate` |
+
+## Repo layout
+
+```
+spatial_pipeline_agent/
+├── README.md                  ← this file
+├── CLAUDE.md                  ← rules Claude Code loads in every session
+├── rules/                     ← the rules CLAUDE.md imports
+├── .claude/skills/            ← agent skills, one folder per skill
+├── cards/                     ← reference cards (for example, GeoParquet settings)
+├── configs/                   ← one YAML per data source, plus _aoi.yaml and _lake.yaml
+├── contracts/                 ← one YAML contract per silver table
+├── scripts/                   ← the numbered step scripts and lake helpers
+├── 01_ingest_bronze/          ← step docs: README and runbook
+├── 02_optimize_silver/
+├── 03_build_datalake/
+├── 04_pipeline_orchestration/
+├── 05_data_contracts_gates/
+├── ingest.sh                  ← nightly step: download
+├── optimize.sh                ← nightly step: build silver
+├── checks.sh                  ← nightly step: the contract gate
+├── refresh_lake.sh            ← nightly step: refresh the lake, expire old snapshots
+├── nightly_flow.py            ← the Prefect flow that runs the four steps (live scheduler)
+├── run_nightly.sh             ← the cron version of the same run (fallback)
+├── environment.yml            ← the mgis environment
+├── .env.example               ← the API keys the pipeline needs, without values
+└── reference/matt_kit/        ← Matt Forrest's original course kit, unedited
+```
+
+Not in git: `data/`, `logs/`, `cold_test/`, `.env`.
+
+## Setup (once)
+
+**1. The environment.** From the repo root:
+
+```bash
+mamba env create -f environment.yml
+mamba activate mgis
+```
+
+This installs Python, DuckDB (library and command line), GDAL and the
+Python packages, all from conda-forge, plus Prefect from pip.
+
+**2. The API key.** Copy `.env.example` to `.env` and fill in
+`USGS_API_KEY` (a free key from api.waterdata.usgs.gov). `.env` stays
+out of git.
+
+**3. The DuckDB UI** (optional, for browsing the lake):
+
+```bash
+duckdb -c "INSTALL ui;"
+```
+
+**4. The first build,** from the repo root:
+
+```bash
+./ingest.sh
+./optimize.sh
+scripts/03_build_datalake.sh setup
+./checks.sh
+```
+
+NSI structures and land cover are large and change rarely, so they're
+not in the nightly run; download and build them by hand (see step 01).
+
+## Two ways to work
+
+### With the agent (Claude Code in VS Code)
+
+Open the repo in VS Code and start Claude Code. `CLAUDE.md` loads the
+project rules (run commands in the `mgis` environment, take the bounding
+box from `configs/_aoi.yaml`, measure areas and distances in
+`measure_crs`, land data raw, show a plan before acting and every command
+before running it, no course weeks in commit messages). Skills are called
+by name, for example:
+
+```
+/05-run-the-gate
+```
+
+Each step's runbook lists the prompts in order, with what should happen
+after each one. Paste one at a time, and don't move on until the current
+one lands.
+
+### With the scripts
+
+Every step also works without the agent. Run from the repo root with
+`mgis` active:
+
+```bash
+scripts/01_ingest_bronze.sh list                       # the layers it knows
+scripts/01_ingest_bronze.sh <layer>                    # download one layer
+scripts/02_optimize_silver.sh --force <layer>          # rebuild one silver layer
+scripts/03_build_datalake.sh refresh <table>           # refresh one lake table
+scripts/03_build_datalake.sh history                   # the snapshot history
+scripts/03_build_datalake.sh rollback <table> <snapshot>
+scripts/lake.sh                                        # a DuckDB session with the lake attached
+scripts/lake_ui.sh                                     # the same, in the DuckDB UI
+./checks.sh                                            # run the contract gate
+scripts/04_pipeline_orchestration.sh check             # the morning check
+```
+
+The four numbered scripts print their usage when run with no arguments.
+
+## The nightly run
+
+Prefect runs the pipeline at 1 AM New York time:
+
+```
+ingest ──▶ optimize ──▶ contract gate ──▶ refresh lake
+```
+
+Each step skips work when nothing has changed, so a quiet night takes a
+few minutes and adds no snapshots. If the gate finds a broken promise,
+the run stops before the lake is touched, and the lake keeps the last
+good data.
+
+Two terminals stay open, with the Mac plugged in:
+
+```bash
+# Terminal 1: the Prefect server (dashboard at http://localhost:4200)
+mamba activate mgis
+prefect server start
+
+# Terminal 2: the flow, waiting for 1 AM
+mamba activate mgis
+cd ~/Desktop/Career/Python/spatial_pipeline_agent
+python3 nightly_flow.py
+```
+
+After editing `nightly_flow.py`, restart terminal 2. Changes to the step
+scripts, configs or contracts take effect on the next run.
+
+**Each morning:** `/04-check-last-night` with the agent, or
+`scripts/04_pipeline_orchestration.sh check` without it.
+
+## The data
+
+The area of interest is a box over Harris County, set in
+`configs/_aoi.yaml` with the CRS settings (`silver_crs:
+EPSG:4326` for storage, `measure_crs: EPSG:5070` for areas and
+distances).
+
+| Config | Source | In the lake |
+|---|---|---|
+| `01` | Overture Maps buildings | `silver_overture_buildings` |
+| `02` | HCAD parcels | `silver_hcad_parcels` |
+| `03` | FEMA flood hazard zones (NFHL) | `silver_fema_nfhl` |
+| `04` | Census tracts, 2020 | `silver_census_tracts` |
+| `05` | USFS wildfire risk, county scores (Excel, 8 metro counties) | no, a table with no silver layer; joins to config 06 |
+| `06` | TIGER counties (8 metro counties) | `silver_tiger_counties` |
+| `07`, `08` | Matt's raster examples | not run |
+| `09` | USGS stream gauge locations | `silver_usgs_gauge_locations` |
+| `10` | USGS gauge series catalog | no, a lookup for config 11 |
+| `11` | USGS daily gauge values, 2015 to now | `silver_usgs_gauge_daily` |
+| `12` | USACE National Structure Inventory | `silver_usace_nsi_structures` (by hand) |
+| `13` | USGS watersheds (WBD HUC12) | `silver_usgs_wbd_huc12` |
+| `14` | MRLC land cover (raster) | no (by hand) |
+
+## Credits
+
+The course structure, skills and the original scripts in
+`reference/matt_kit/` come from Matt Forrest's SpatialLab. The data comes
+from the public sources listed above.
