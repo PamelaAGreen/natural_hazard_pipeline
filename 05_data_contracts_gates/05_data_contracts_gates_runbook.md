@@ -294,7 +294,145 @@ poisoned row, and show the red.
 
 ### My solution
 
-To be added after the cold test.
+Everything happens in one DuckDB session. Prefect, the lake and the
+silver files are not touched: the table is copied into DuckDB's memory,
+and the poisoned row only ever exists there. Use a third terminal, so
+the two Prefect terminals keep running. From the repo root:
+
+```bash
+mamba activate mgis
+cd ~/Desktop/Career/Python/spatial_pipeline_agent
+mkdir -p cold_test/contracts_practice
+duckdb
+```
+
+**1. Look at the table** to get the schema and the count:
+
+```sql
+LOAD spatial;
+DESCRIBE SELECT * FROM read_parquet('data/silver/silver_census_tracts.parquet');
+SELECT count(*) FROM read_parquet('data/silver/silver_census_tracts.parquet');
+```
+
+```
+│ STATEFP  varchar                                                    │
+│ COUNTYFP varchar                                                    │
+│ TRACTCE  varchar                                                    │
+│ GEOID    varchar                                                    │
+│ NAME     varchar                                                    │
+│ NAMELSAD varchar                                                    │
+│ MTFCC    varchar                                                    │
+│ FUNCSTAT varchar                                                    │
+│ ALAND    bigint                                                     │
+│ AWATER   bigint                                                     │
+│ INTPTLAT varchar                                                    │
+│ INTPTLON varchar                                                    │
+│ geometry geometry('ogc:crs84')                                      │
+│ bbox     struct(xmin double, ymin double, xmax double, ymax double) │
+
+│ count_star() │
+│         1115 │
+```
+
+The geometry type carries its CRS (`ogc:crs84`, the same as EPSG:4326
+with longitude first), and `GEOID` is the ID column.
+
+**2. Write the contract by hand** in VS Code, at
+`cold_test/contracts_practice/silver_census_tracts.yaml`, using the
+schema and my own values:
+
+- `table:` the table name
+- `required_columns:` `geometry`, `bbox` and `GEOID`
+- `extent:` `bbox: aoi` and `tolerance_deg: 0.05`
+- `volume:` `min_rows: 1115`
+- `on_violation: quarantine`
+
+DuckDB doesn't read the YAML. The query in step 3 is the test of what
+it promises.
+
+**3. Copy the table into memory and run the check.** The AOI box comes
+from `configs/_aoi.yaml`, plus 0.05° of slack:
+
+```sql
+CREATE TABLE tracts AS
+  SELECT * FROM read_parquet('data/silver/silver_census_tracts.parquet');
+
+WITH checks AS (
+  SELECT
+    count(*) AS row_count,
+    count(*) FILTER (
+      WHERE ST_XMin(geometry) < -95.96 - 0.05
+         OR ST_XMax(geometry) > -94.91 + 0.05
+         OR ST_YMin(geometry) < 29.49 - 0.05
+         OR ST_YMax(geometry) > 30.17 + 0.05
+    ) AS outside_aoi
+  FROM tracts
+)
+SELECT row_count, outside_aoi,
+       CASE WHEN row_count >= 1115 AND outside_aoi = 0
+            THEN 'GREEN' ELSE 'RED' END AS verdict
+FROM checks;
+```
+
+```
+│ row_count │ outside_aoi │ verdict │
+│      1115 │           0 │ GREEN   │
+```
+
+**4. Poison one row** (in memory only) by moving one tract into the
+Atlantic:
+
+```sql
+UPDATE tracts
+SET geometry = ST_Point(-45.0, 29.8)
+WHERE GEOID = '48201100001';
+```
+
+**5. Run the step 3 check again and show the red.** Run only the
+`WITH checks AS` query, not the `CREATE TABLE` above it: the table
+already exists, so `CREATE TABLE` stops with
+`Catalog Error: Table with name "tracts" already exists!`.
+
+```
+│ row_count │ outside_aoi │ verdict │
+│      1115 │           1 │ RED     │
+```
+
+**6. List the poisoned row:**
+
+```sql
+SELECT GEOID, ST_XMin(geometry) AS lon
+FROM tracts
+WHERE ST_XMin(geometry) > -94.91 + 0.05;
+```
+
+```
+│    GEOID    │  lon   │
+│ 48201100001 │  -45.0 │
+```
+
+**7. Restore from the untouched silver file and show the green.**
+`CREATE OR REPLACE` replaces the poisoned copy:
+
+```sql
+CREATE OR REPLACE TABLE tracts AS
+  SELECT * FROM read_parquet('data/silver/silver_census_tracts.parquet');
+```
+
+Then run the step 3 check once more:
+
+```
+│ row_count │ outside_aoi │ verdict │
+│      1115 │           0 │ GREEN   │
+```
+
+Green, red, green: the promise is written down, one query tests it, and
+the query catches the broken row. Type `.quit` to finish. `cold_test/`
+is in `.gitignore`, so nothing here goes into git.
+
+**Optional, a volume poison:** after step 3, run
+`DELETE FROM tracts WHERE GEOID <> '48201100001';` to keep a single
+row, then the check. It goes RED on `row_count`. Restore with step 7.
 
 ## Prompt 9 — Commit
 
