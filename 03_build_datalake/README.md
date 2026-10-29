@@ -3,7 +3,7 @@
 Put a catalog over the silver layer, so every table has a name, every
 change is a recorded commit, and any mistake can be undone. Builds on
 the DuckLake kit from [Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/),
-adapted to my eight silver layers.
+adapted to my eight silver tables.
 
 ## What a data lake and a catalog are
 
@@ -15,7 +15,7 @@ adapted to my eight silver layers.
 - **Catalog (DuckLake):** a small database that tracks the tables: their
   names, which Parquet files hold their data, their schemas, and every
   change as a **snapshot**. That gives you names
-  (`lake.silver_hcad_parcels` instead of a file path), **atomic commits**
+  (`lake.silver_census_tracts` instead of a file path), **atomic commits**
   (a change completes fully or not at all), and **time travel** (query
   or restore any earlier snapshot).
 
@@ -32,9 +32,10 @@ data/silver/                       ← unchanged; the pipeline's build output
 ```
 
 DuckLake **copies** the silver data into `data/lake/`, so the lake is a
-second, managed copy: about 0.7 GB of current data, plus the files
-older snapshots still use until `expire` removes them (1.9 GB on disk
-on Oct 24). Everything downstream reads
+second, managed copy: 249.4 MB of current tables (the silver files are
+189.0 MB; DuckLake writes its own copies), and 420 MB in `data/lake/` on
+2026-10-29, which includes the files older snapshots still use until
+`expire` removes them. Everything downstream reads
 the lake by name; the silver files remain what the pipeline produces.
 Both `data/catalog/` and `data/lake/` are covered by `.gitignore`.
 
@@ -75,11 +76,15 @@ skill leaves to your judgment:
   clears that table's record, so the next refresh runs for real.
 
 On the first nightly run there are no records yet, so each nightly table
-is refreshed once; after that, only changed tables are. NSI is left out
-of the nightly run, because its bronze is only re-landed by hand.
+is refreshed once; after that, only changed tables are. In the nightly
+test run (Oct 29) five tables were refreshed once (snapshots 11–15) and
+two, already refreshed by hand (gauge locations and HUC12), were skipped
+as unchanged. NSI is left out of the nightly run, because its bronze is
+only re-landed by hand; HUC12 is also landed by hand but stays in the
+nightly optimize and refresh, which skip it when nothing has changed.
 
 `refresh` also creates a table on its first load if it isn't in the lake
-yet (how `silver_usgs_gauge_daily` arrived).
+yet.
 
 **Snapshot expiry.** After the nightly refreshes, `refresh_lake.sh` runs
 `scripts/03_build_datalake.sh expire`. It expires snapshots older than
@@ -88,18 +93,30 @@ data files no remaining snapshot uses. The current tables are never
 affected, but **time travel and rollback only reach back 30 days**. Use
 `expire --dry-run` to see what would go.
 Expiry is also what keeps the lake from growing: `silver_usgs_gauge_daily`
-is rewritten in full every night, so it holds at about 30 copies
-(~0.5 GB) instead of growing ~4–5 GB a year.
+is rewritten in full whenever its silver file changes, and each snapshot
+keeps its own copy (7.3 MB in the lake today) until it expires. On
+2026-10-29, `expire --dry-run` removed nothing: all 16 snapshots are from
+that day.
 
 ## Tables
 
-Nine tables, registered under their silver file names. The eight vector
-layers: `silver_overture_buildings`, `silver_hcad_parcels`,
-`silver_fema_nfhl`, `silver_census_tracts`, `silver_tiger_counties`,
+Eight tables, registered under their silver file names by one `setup`:
+the seven vector layers (`silver_overture_buildings`, `silver_fema_nfhl`,
+`silver_census_tracts`, `silver_tiger_counties`,
 `silver_usgs_gauge_locations`, `silver_usace_nsi_structures`,
-`silver_usgs_wbd_huc12`. And one table without geometry,
-`silver_usgs_gauge_daily` (daily gauge values, 2015 to today), created by
-its first `refresh`.
+`silver_usgs_wbd_huc12`) and one table without geometry,
+`silver_usgs_gauge_daily` (daily gauge values, 2015 to today).
+
+| Table | Rows | Size in the lake |
+|---|---:|---:|
+| silver_overture_buildings | 630,131 | 100.7 MB |
+| silver_fema_nfhl | 8,346 | 79.8 MB |
+| silver_usace_nsi_structures | 500,844 | 57.9 MB |
+| silver_usgs_gauge_daily | 182,462 | 7.3 MB |
+| silver_usgs_wbd_huc12 | 76 | 2.3 MB |
+| silver_census_tracts | 250 | 1.2 MB |
+| silver_usgs_gauge_locations | 507 | 0.1 MB |
+| silver_tiger_counties | 5 | 0.1 MB |
 
 ## Decisions
 
@@ -124,41 +141,41 @@ Prompt 2, queried by table name only:
 
 | Question | Answer |
 |---|---:|
-| Buildings (`lake.silver_overture_buildings`) | 1,985,637 (1,989,859 since the October release) |
-| Parcels (`lake.silver_hcad_parcels`) | 1,546,850 |
-| Zone X area (minimal flood hazard) | 3,506 km² |
-| Zone AE area (1% annual chance) | 1,019 km² |
+| Buildings (`lake.silver_overture_buildings`) | 630,131 |
+| Structures (`lake.silver_usace_nsi_structures`) | 500,844 |
+| Zone X area (minimal flood hazard) | 2,451.97 km² |
+| Zone AE area (1% annual chance) | 168.60 km² |
 
-The break-and-recover drill, as recorded in the lake's history:
+The lake's history for this build:
 
 | Snapshot | What happened |
 |---:|---|
 | 0 | Catalog created |
-| 1–8 | The eight silver layers registered |
-| 9 | Tracts refreshed with identical data (the drill) |
-| 10 | Tracts refreshed from a broken 10-row file |
-| 11 | Rollback: snapshot 9's contents restored as a new commit |
-| 12 | Buildings refreshed to Overture release `2026-10-21.0` (+4,222 rows) |
-| 13 | Gauge locations rebuilt with the bbox rule (float32 bbox) |
-| 14–19 | First nightly-style run (by hand, Oct 23): buildings, parcels, FEMA, tracts, counties and HUC12 refreshed once to start the checksum records; row counts unchanged |
-| 20 | `silver_usgs_gauge_daily` created: 496,795 rows, 2020 to today |
-| 21 | Gauge daily values backfilled to 2015: 853,804 rows |
+| 1–8 | The eight silver tables registered by `setup` |
+| 9 | HUC12 refreshed after its bronze was re-landed with the paged query (same 76 watersheds) |
+| 10 | Gauge locations refreshed after the filter was widened to tidal and coastal sites: 475 → 507 rows |
+| 11–15 | First nightly test run: buildings, FEMA, tracts, counties and gauge daily refreshed once to start the checksum records; row counts unchanged |
 
-The rollback didn't rewrite history: snapshot 10, the mistake, is still
-on record and can still be queried. Snapshot 11 still holds the old
-Overture release, so that change can be undone too.
+**The break-and-recover drill** (from the Harris County run, the course
+example; not re-run for Rhode Island): refreshing the census tracts from a
+broken 10-row file (1,115 → 10 rows, snapshot 10) and rolling back to
+snapshot 9 (snapshot 11) left the mistake on record and the table whole.
+The rollback didn't rewrite history: the mistake snapshot is still on
+record and can still be queried.
 
 ## Lessons
 
-- **A catalog protects how data is written, not whether it's right.** The
-  10-row load was a perfectly valid commit. Catching it took the row-count
+- **A catalog protects how data is written, not whether it's right.**
+  (From the Harris County run, the course example.) The 10-row load was a
+  perfectly valid commit. Catching it took the row-count
   check in the refresh report, and fixing it took time travel. The script
   now checks the row count before committing, so a load like that is
   refused rather than undone.
 - **Every refresh writes a full new copy.** `CREATE OR REPLACE` writes the
   whole table into `data/lake/` again, and older snapshots keep the old
-  files. Refreshing every table nightly would add hundreds of MB a night
-  even with no new data, which is why unchanged tables are skipped.
+  files. Refreshing every table nightly would add up to the size of the
+  whole lake (249.4 MB of current tables here) a night even with no new
+  data, which is why unchanged tables are skipped.
 - **Rebuilding the same bronze gives the same silver file,** byte for byte.
   A refresh then changes nothing, so the refresh skill stops unless told
   it's a drill.

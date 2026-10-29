@@ -40,20 +40,22 @@ own formats, not table catalogs.
 ```
 /03-set-up-ducklake
 
-Register all eight silver vector files. Add data/catalog/ and data/lake/
-to .gitignore if they're not there.
+Register all eight silver files (seven vector layers and the gauge daily
+table). Add data/catalog/ and data/lake/ to .gitignore if they're not
+there.
 ```
 
 **Should happen:** the plan, then one command with eight `CREATE TABLE`
 lines, then the verify table: file rows vs lake rows matching for all
-eight, plus the first snapshots.
+eight (250 / 8,346 / 630,131 / 5 / 500,844 / 182,462 / 507 / 76), plus
+the first snapshots.
 
 **Check yourself:** table names match file names exactly.
 
 ## Prompt 2 — Life with names
 
 ```
-Using the lake catalog, show me: total buildings, total parcels, and
+Using the lake catalog, show me: total buildings, total structures, and
 the five biggest flood zones by area from silver_fema_nfhl. Table names
 only — if any query touches a file path in data/, stop and redo it.
 ```
@@ -61,6 +63,10 @@ only — if any query touches a file path in data/, stop and redo it.
 **Should happen:** every query uses `lake.silver_*` names. Areas come out
 in km², because the `CLAUDE.md` rule makes Claude transform to
 `measure_crs`.
+
+**Expect:** 630,131 buildings and 500,844 structures; the five biggest
+zones are X (2,451.97 km²), AE (168.60), VE (142.93), A (142.24) and
+OPEN WATER (31.07).
 
 ## Prompt 2.5 — Connect like a database (the UI)
 
@@ -123,7 +129,7 @@ atomic swap and a new snapshot, even with identical data. Report
 rows-before, rows-after and the new snapshot id.
 ```
 
-Expect rows before and after to match, and one new snapshot.
+Expect rows before and after to match (250), and one new snapshot.
 
 ## Prompt 4 — Break it on purpose
 
@@ -136,7 +142,7 @@ from it with the skill. Then STOP — do not fix anything yet.
 ```
 
 **Should happen:** the refresh succeeds as a commit, but the table drops
-from 1,115 rows to 10. The catalog did its job; the data is wrong.
+from 250 rows to 10. The catalog did its job; the data is wrong.
 Nothing is lost: the previous snapshot still has every row.
 
 ## Prompt 5 — The undo button
@@ -147,19 +153,19 @@ Close the UI first.
 /03-time-travel
 
 silver_census_tracts is broken from that last refresh. Show me the
-snapshot history, prove the previous snapshot still has ~1,100 rows,
+snapshot history, prove the previous snapshot still has 250 rows,
 then roll the table back to it.
 ```
 
 **Should happen:** the rollback runs as a new commit, the count is back
-to 1,115, and the broken snapshot is still in the history.
+to 250, and the broken snapshot is still in the history.
 
 Then put the silver file back in step with the lake:
 
 ```
 Rebuild data/silver/silver_census_tracts.parquet from bronze with the
 02-write-optimal-geoparquet skill. You may overwrite it. Then confirm
-it has 1,115 rows and matches the lake table's contents. Don't refresh
+it has 250 rows and matches the lake table's contents. Don't refresh
 the lake; it's already correct.
 ```
 
@@ -168,7 +174,7 @@ the lake; it's already correct.
 Close the agent. Blank terminal. Attach DuckLake, register one table,
 break it with a bad load, roll it back.
 
-### My solution
+### My solution (from the Harris County run, the course example)
 
 Use a separate practice catalog so the real lake's history stays clean.
 From the repo root, with `mgis` active (`cold_test/` should be in
@@ -250,7 +256,7 @@ of git.
 scripts/03_build_datalake.sh setup                              # Prompt 1
 scripts/03_build_datalake.sh refresh silver_census_tracts       # Prompt 3
 scripts/03_build_datalake.sh history
-scripts/03_build_datalake.sh rollback silver_census_tracts 9    # Prompt 5
+scripts/03_build_datalake.sh rollback silver_census_tracts <snapshot>   # Prompt 5: the snapshot to restore
 scripts/03_build_datalake.sh expire --dry-run                   # what expiry would remove
 scripts/03_build_datalake.sh expire                             # expire old snapshots, delete their files
 ```
