@@ -15,6 +15,8 @@ Every config maps to one command. Build it from the matching template, show it, 
 4. Run it. Then print the row count using the count command at the bottom.
 5. Report: pipeline name, output path, row count, native CRS from the config. Stop.
 
+Config values may contain `{state_fips}` (`44`), `{county_fips}` (`'44001','44003',...`) or `{county_fips3}` (`'001','003',...`). Fill them from `state_fips` and `county_fips` in `configs/_aoi.yaml` before building the command, and show the expanded command.
+
 ## Command templates
 
 ### tool: duckdb (Parquet over S3/HTTP, bbox filter)

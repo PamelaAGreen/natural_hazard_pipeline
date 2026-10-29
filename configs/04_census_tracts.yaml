@@ -4,12 +4,12 @@ description: 2020 census tracts for the AOI counties, our aggregation geography.
 tool: ogr2ogr
 
 source:
-  url: https://www2.census.gov/geo/tiger/TIGER2020/TRACT/tl_2020_44_tract.zip
-  layer: tl_2020_44_tract
+  url: https://www2.census.gov/geo/tiger/TIGER2020/TRACT/tl_2020_{state_fips}_tract.zip   # {state_fips} from _aoi.yaml
+  layer: tl_2020_{state_fips}_tract
 
 filter:
   bbox: none
-  where: "COUNTYFP IN ('001','003','005','007','009')"   # attribute filter beats bbox here: exact county match
+  where: "COUNTYFP IN ({county_fips3})"   # 3-digit codes from county_fips in _aoi.yaml; attribute filter beats bbox here: exact county match
 
 output:
   dir: data/bronze
@@ -21,7 +21,7 @@ crs:
   native: EPSG:4269   # NAD83. Land raw; we standardize later.
 
 notes: >
-  The file is the whole state; the where-clause names the five AOI counties.
+  The file is the whole state; the where-clause takes the AOI counties from _aoi.yaml.
   A bbox would clip neighbors' tracts at the county line — the attribute
   filter is the right tool. Good teaching moment.
   Silver (2026-10-18): geometry_bbox (ogr2ogr's bbox, in EPSG:4269)

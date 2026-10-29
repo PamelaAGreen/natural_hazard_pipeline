@@ -10,7 +10,7 @@ source:
 filter:
   bbox: none
   where: >
-    GEOID IN ('44001','44003','44005','44007','44009')
+    GEOID IN ({county_fips})
 
 output:
   dir: data/bronze
@@ -22,7 +22,8 @@ crs:
   native: none
 
 notes: >
-  An Excel sheet, filtered to the 5 AOI county GEOIDs. DuckDB reads
+  An Excel sheet, filtered to the AOI county GEOIDs (county_fips in
+  _aoi.yaml, expanded into the where-clause). DuckDB reads
   xlsx directly (INSTALL excel). Download the file locally first, then
   read — simpler than fighting remote xlsx. Geometry comes from
   06_tiger_counties; the join happens downstream, not at ingest.

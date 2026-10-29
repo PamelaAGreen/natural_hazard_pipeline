@@ -153,6 +153,28 @@ aoi_counties() {
   sed -n 's/^county_fips:[^[]*\[\(.*\)\].*/\1/p' "$AOI_FILE" | tr -d "\"' " | tr ',' ' '
 }
 
+# Replace {state_fips}, {county_fips} ('44001','44003',...) and
+# {county_fips3} ('001','003',...) in a config value with the codes in
+# _aoi.yaml. A {token} left over is an error.
+expand_aoi_tokens() {
+  local text="$1" state fips list5="" list3=""
+  state=$(aoi_value state_fips | tr -d '"')
+  for fips in $(aoi_counties); do
+    [[ "$fips" =~ ^[0-9]{5}$ ]] || die "$AOI_FILE: county_fips entry '$fips' is not 5 digits"
+    list5+="${list5:+,}'${fips}'"
+    list3+="${list3:+,}'${fips:2}'"
+  done
+  [[ "$text" != *"{state_fips}"* || -n "$state" ]] || die "$AOI_FILE has no state_fips"
+  [[ "$text" != *"{county_fips"* || -n "$list5" ]] || die "$AOI_FILE has no county_fips"
+  text=${text//\{state_fips\}/$state}
+  text=${text//\{county_fips3\}/$list3}
+  text=${text//\{county_fips\}/$list5}
+  if [[ "$text" =~ \{[A-Za-z_0-9]+\} ]]; then
+    die "Unresolved token ${BASH_REMATCH[0]} in: $text"
+  fi
+  echo "$text"
+}
+
 # The config whose name: is <layer>, or nothing
 config_for() {
   local cfg
@@ -398,9 +420,9 @@ land_fema() {
 # 04, 06: zipped shapefile read in place over HTTP, attribute filter
 land_vsizip_where() {
   local layer="$1" cfg="$2" url src_layer where out tmp
-  url=$(cfg_require "$cfg" source url)
-  src_layer=$(cfg_require "$cfg" source layer)
-  where=$(cfg_require "$cfg" filter where)
+  url=$(expand_aoi_tokens "$(cfg_require "$cfg" source url)")
+  src_layer=$(expand_aoi_tokens "$(cfg_require "$cfg" source layer)")
+  where=$(expand_aoi_tokens "$(cfg_require "$cfg" filter where)")
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
   claim_temp "$tmp"
   ogr2ogr -f Parquet "$tmp" "/vsizip//vsicurl/${url}" "$src_layer" \
@@ -414,7 +436,7 @@ land_xlsx() {
   local layer="$1" cfg="$2" url sheet where xlsx out tmp
   url=$(cfg_require "$cfg" source url)
   sheet=$(cfg_require "$cfg" source sheet)
-  where=$(cfg_require "$cfg" filter where)
+  where=$(expand_aoi_tokens "$(cfg_require "$cfg" filter where)")
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
   xlsx="${TMP_DIR}/$(basename "$url")"
   claim_temp "$tmp"
