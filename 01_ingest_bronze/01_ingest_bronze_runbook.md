@@ -62,7 +62,8 @@ the command from the config."
 **If it fails with "No files found":** Overture has removed the release
 pinned in config 01. Run `scripts/01_ingest_bronze.sh latest` to see the
 releases still on S3, then update the release in config 01's
-`source.url` on purpose. A new release changes the building count.
+`source.url` on purpose. A new release may change the building count (in
+Rhode Island, `2026-09-23.1` and `2026-10-21.0` both have 630,131).
 
 ## Prompt 3 — Parcels (optional)
 
@@ -311,7 +312,8 @@ first-run line, delete the ZIP and commit.
 ```
 
 **Expect:** 2025 is the latest year; a 2.7 MB COG (2,673,544 bytes),
-3100 × 3940 pixels. The coverage check runs in the raster's own CRS.
+3100 × 3940 pixels, 15 of the 16 legend classes present (no 12,
+Perennial Ice/Snow). The coverage check runs in the raster's own CRS.
 
 ---
 

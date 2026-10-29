@@ -84,19 +84,30 @@ All on the Rhode Island AOI (state 44, five counties; the box in
 `configs/_aoi.yaml`). Rows are from the first Rhode Island build,
 2026-10-29. Layers 12, 13 and 14 are run by hand, not nightly.
 
-| # | Layer | Source | Tool | Native CRS | Rows |
-|---|---|---|---|---|---|
-| 01 | overture_buildings (release 2026-10-21.0) | Overture Maps (S3) | duckdb | 4326 | 630,131 |
-| 03 | fema_nfhl (one ZIP per county) | FEMA National Flood Hazard Layer | curl + ogr2ogr + duckdb | 4269 | 8,347 |
-| 04 | census_tracts | Census TIGER | ogr2ogr | 4269 | 250 |
-| 05 | usfs_wildfire | USFS Wildfire Risk to Communities | duckdb | table | 5 |
-| 06 | tiger_counties | Census TIGER | ogr2ogr | 4269 | 5 |
-| 09 | usgs_gauge_locations | USGS Water Data OGC API | ogr2ogr | 4326 | 507 |
-| 10 | usgs_gauge_series_catalog | USGS Water Data OGC API | ogr2ogr | table | 391 |
-| 11 | usgs_gauge_daily (2015 → today) | USGS Water Data OGC API (daily) | curl + ogr2ogr | table | 182,462 |
-| 12 | usace_nsi_structures | USACE National Structure Inventory API | curl + ogr2ogr | 4326 | 500,844 |
-| 13 | usgs_wbd_huc12 | USGS WBD ArcGIS REST | ogr2ogr | 4326 | 76 |
-| 14 | mrlc_land_cover (2025) | MRLC Annual NLCD | curl + gdal_translate | Albers (WGS84) | 3100 × 3940 px |
+| # | Layer | Source | Tool | Native CRS | Rows | Approx. time |
+|---|---|---|---|---|---|---|
+| 01 | overture_buildings (release 2026-10-21.0) | Overture Maps (S3) | duckdb | 4326 | 630,131 | 1.5 min |
+| 03 | fema_nfhl (one ZIP per county) | FEMA National Flood Hazard Layer | curl + ogr2ogr + duckdb | 4269 | 8,347 | 1–2 min |
+| 04 | census_tracts | Census TIGER | ogr2ogr | 4269 | 250 | 1 s |
+| 05 | usfs_wildfire | USFS Wildfire Risk to Communities | duckdb | table | 5 | 1 s |
+| 06 | tiger_counties | Census TIGER | ogr2ogr | 4269 | 5 | 6 s |
+| 09 | usgs_gauge_locations | USGS Water Data OGC API | ogr2ogr | 4326 | 507 | 4 s |
+| 10 | usgs_gauge_series_catalog | USGS Water Data OGC API | ogr2ogr | table | 391 | 2 s |
+| 11 | usgs_gauge_daily (2015 → today) | USGS Water Data OGC API (daily) | curl + ogr2ogr | table | 182,462 | 3 s nightly; up to 1 min for the first full download |
+| 12 | usace_nsi_structures | USACE National Structure Inventory API | curl + ogr2ogr | 4326 | 500,844 | up to 1 min |
+| 13 | usgs_wbd_huc12 | USGS WBD ArcGIS REST | ogr2ogr | 4326 | 76 | 5 s when the service answers; one attempt took 52 s before failing with a 504 |
+| 14 | mrlc_land_cover (2025) | MRLC Annual NLCD | curl + gdal_translate | Albers (WGS84) | 3100 × 3940 px | not timed |
+
+**About the times.** They are approximate, rounded from timestamps on
+2026-10-29, and they include the download. The nightly layers come from
+one clean pass of the nightly flow, where every layer is re-downloaded and
+the unchanged file is kept: about 165 seconds for the whole ingest (the
+FEMA download took 66 s in that pass and 109 s in the one before).
+`ingest_bronze.log` records only when each layer finished, and the first
+build ran one command at a time with pauses between them, so its gaps are
+only upper bounds: the two "up to 1 min" figures are those gaps. The NSI
+download size and the land cover time weren't recorded in this build; they
+will be on the next by-hand run.
 
 01 and 03–06 are Matt's; 09–14 are mine. Matt's raster pipelines (Landsat heat,
 nClimGrid) are left for later.
@@ -136,8 +147,9 @@ They join on the full agency-prefixed ID, e.g. `USGS-01118500`: 11 and
 ring replaces the old per-county loop. The server rejects HEAD requests
 (405), so GDAL can't stream the URL; curl downloads the `fmt=fs` feature
 stream to `data/_tmp/`, then ogr2ogr reads it as GeoJSONSeq. The result
-is a 53.2 MB GeoParquet of 500,844 structures. `val_struct` and
-`val_cont` are modeled estimates, not market values.
+is a 53.2 MB GeoParquet of 500,844 structures. The size of the download
+isn't recorded for Rhode Island yet; it will be on the next by-hand run.
+`val_struct` and `val_cont` are modeled estimates, not market values.
 
 **HUC12 watersheds (13).** The ArcGIS REST query uses an envelope with
 `esriSpatialRelIntersects`, so every watershed touching the AOI comes
@@ -158,7 +170,9 @@ so it can't be windowed remotely; curl downloads it to `data/_tmp/`,
 after the checks pass. The CRS is a custom Albers on WGS84, **not**
 EPSG:5070 (NAD83). Categorical data: nearest-neighbor overviews only,
 nodata 250, and the 16-class legend embedded in the `.tif`. Result:
-2.7 MB (2,673,544 bytes, 3100 × 3940 pixels). Rhode Island is far from
+2.7 MB (2,673,544 bytes, 3100 × 3940 pixels). 15 of the 16 legend
+classes are present in the window (there is no 12, Perennial Ice/Snow).
+Rhode Island is far from
 the projection's central meridian, so the window is tilted in lon/lat;
 the coverage check is done in the raster's own CRS, not against a
 lon/lat outline of its corners.
@@ -214,9 +228,9 @@ local source you have access to:
   stays pinned in config 01 on purpose, so data only changes when you
   decide; `01_ingest_bronze.sh latest` lists the releases still there,
   and a missing release now fails with a message naming the newest one.
-  On the Harris County AOI (from the Harris County run, the course
-  example), moving from `2026-08-19.0` to `2026-10-21.0` added 4,222
-  buildings (+0.2%) with the same columns.
+  In Rhode Island, moving from `2026-09-23.1` to `2026-10-21.0` changed
+  nothing in the AOI: both releases have 630,131 buildings with the same
+  IDs and the same 26 columns (`2026-09-23.0` has the same count).
 - **The same source usually gives the same file.** In the first
   nightly-style run in Rhode Island, seven of the eight nightly layers
   came back byte-identical; the gauge series catalog changed once and was
