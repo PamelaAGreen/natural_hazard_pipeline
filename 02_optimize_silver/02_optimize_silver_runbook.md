@@ -95,11 +95,9 @@ the five files; still show me each command and wait for my go before
 running. Record any column drops or renames in that file's config notes.
 ```
 
-**Should happen:** five more silver files. FEMA is the exception to "one
-file, one skill run": bronze has one repeated `FLD_AR_ID`, which config
-03's `silver: merge_duplicates_on` key merges. Only the script does that,
-so build FEMA with `scripts/02_optimize_silver.sh fema_nfhl` (8,347 rows
-in, 8,346 out).
+**Should happen:** five more silver files. FEMA's bronze has one repeated
+`FLD_AR_ID`, which config 03's `silver: merge_duplicates_on` key merges;
+the skill and the script both do this (8,347 rows in, 8,346 out).
 
 - **Transform files (FEMA, counties):** ogr2ogr's
   `geometry_bbox` is dropped and a 4326 `bbox` is rebuilt.

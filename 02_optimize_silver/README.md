@@ -68,7 +68,7 @@ rules as the skill, so its output matches the skill's silver files:
   geometry with `ST_Union_Agg`, but only if all their other columns are
   identical; if they differ, the script stops and names the IDs. It prints
   how many IDs it merged, and silver has that many fewer rows than bronze.
-  The script does this; the skill doesn't, so build FEMA with the script.
+  The skill follows the same rule.
 - **Tables:** when bronze has no geometry column, the script uses the
   `silver:` keys in the layer's config instead: `cast` (e.g.
   `"value:DOUBLE,time:DATE"`) and `sort` (a column list). Casts use
@@ -202,8 +202,7 @@ files grow slightly or show noise.
   Harris County run, the course example.) The first version of the
   script always rebuilt the bbox, so it would have made different silver
   files from the skill's. Testing all eight layers against the current
-  silver files is what caught that. (The FEMA merge is currently
-  script-only.)
+  silver files is what caught that.
 
 ## Not done here
 

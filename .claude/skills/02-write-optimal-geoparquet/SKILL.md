@@ -13,12 +13,14 @@ edit the card, not this skill.
 ## Steps
 
 1. Read the source config in `configs/` for this dataset (you need
-   `crs.native`) and read `configs/_aoi.yaml` (you need the AOI bounds
-   and `silver_crs`). Read the card.
+   `crs.native`, and `silver.merge_duplicates_on` if it has one) and read
+   `configs/_aoi.yaml` (you need the AOI bounds and `silver_crs`). Read
+   the card.
 2. Restate in 3 bullets: input file, native CRS and whether a transform
    to the silver CRS (`silver_crs` in `configs/_aoi.yaml`) is needed
-   and whether it's a polygon layer (repair), output file. Wait for
-   approval.
+   and whether it's a polygon layer (repair) and whether same-ID rows
+   are merged (the config has `silver.merge_duplicates_on`), output
+   file. Wait for approval.
 3. Build the command from the template. Substitute only: file names,
    the native CRS, the silver CRS from `configs/_aoi.yaml`, and the AOI
    bounds. Numbers (compression, row groups) come from the card as
@@ -72,13 +74,57 @@ invalid polygons are fixed and every row is a MULTIPOLYGON. With a
 transform, the repair goes outside the `ST_Transform`. Point and line
 layers are not repaired.
 
+Same-ID rows (the config has `silver: merge_duplicates_on: {id_column}`):
+merge the rows that share that column into one geometry, but only if they
+agree everywhere else. `{other_columns}` is every column except `geometry`
+and any bbox-style column (DESCRIBE first). Check before writing anything:
+
+```bash
+# Rows that share the ID must match on every other column.
+# Zero rows back = safe to merge.
+duckdb -c "
+WITH m AS (SELECT {other_columns}, count(*) AS n
+           FROM read_parquet('data/bronze/{input_file}') GROUP BY ALL)
+SELECT \"{id_column}\" FROM m GROUP BY 1 HAVING count(*) > 1;"
+```
+
+If it returns any IDs, stop: name them, do not write silver, and ask (the
+rows differ in some column, so merging would lose information). If it
+returns none, count what will be merged and report it:
+
+```bash
+duckdb -c "
+WITH m AS (SELECT {other_columns}, count(*) AS n
+           FROM read_parquet('data/bronze/{input_file}') GROUP BY ALL)
+SELECT count(*) FILTER (WHERE n > 1) AS merged_ids,
+       coalesce(sum(n - 1), 0) AS extra_rows FROM m;"
+```
+
+Then replace `FROM read_parquet('data/bronze/{input_file}')` in the command
+template with the merged rows. Single rows keep their geometry as
+delivered; only groups of two or more are made valid and unioned:
+
+```sql
+FROM (
+  SELECT {other_columns},
+         CASE WHEN count(*) > 1 THEN ST_Union_Agg(ST_MakeValid(geometry))
+              ELSE any_value(geometry) END AS geometry
+  FROM read_parquet('data/bronze/{input_file}') GROUP BY ALL
+)
+```
+
+The bronze bbox column isn't carried through the merge, so `bbox` is rebuilt
+in the silver CRS (the "rebuild" branch of the bbox rule). The polygon
+repair still wraps the result, so a union that comes out as one polygon
+is stored as a MULTIPOLYGON.
+
 Output naming: `silver_` + the source name (`bronze_hcad_parcels` →
 `silver_hcad_parcels.parquet`).
 
 ## Verify block (run all of them, report as one table)
 
 ```bash
-# 1. Row count matches bronze exactly
+# 1. Row count matches bronze exactly (with a merge: bronze_rows minus extra_rows)
 duckdb -c "SELECT
   (SELECT count(*) FROM read_parquet('data/bronze/{input_file}')) AS bronze_rows,
   (SELECT count(*) FROM read_parquet('data/silver/{output_file}')) AS silver_rows;"
@@ -114,7 +160,8 @@ When bronze is already in the silver CRS, drop the `ST_Transform`
 around the window and use `ST_MakeEnvelope(-95.40, 29.70, -95.30, 29.80)`
 directly.
 
-Report: rows (must match), sizes, both timings, and for polygon layers
+Report: rows (must match; with a merge, how many IDs were merged and how
+many extra rows were folded), sizes, both timings, and for polygon layers
 the invalid (must be 0) and empty counts. If silver isn't smaller
 AND faster on the windowed query, say so plainly — don't explain it
 away. Something's off and the user should look.
@@ -124,4 +171,5 @@ away. Something's off and the user should look.
 - Invents CRS codes (source config or `configs/_aoi.yaml`, or ask),
   changes card numbers, writes into data/bronze/, drops or renames
   columns other than the bbox rule above (or an explicit user decision
-  recorded in the config), or processes two files in one task
+  recorded in the config), merges rows by any rule other than the
+  config's `merge_duplicates_on`, or processes two files in one task
