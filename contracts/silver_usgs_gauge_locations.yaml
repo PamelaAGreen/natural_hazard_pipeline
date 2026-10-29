@@ -2,7 +2,7 @@
 # nightly. If a promise stops being true on purpose, change it HERE.
 
 table: silver_usgs_gauge_locations
-description: USGS stream-gauge points (site_type_code ST) in the AOI, in EPSG:4326 as valid, non-null points, with a bbox for fast windowed queries.
+description: USGS stream, tidal-stream, ocean and coastal monitoring-location points (site types ST, ST-*, OC, OC-*) in the AOI, in EPSG:4326 as valid, non-null points, with a bbox for fast windowed queries.
 
 schema:                 # from DESCRIBE; only what downstream depends on
   required_columns:
@@ -23,7 +23,7 @@ freshness:
   max_age_hours: 9600   # 400 days; # starting guess — revisit once the bronze log shows real update cadence
 
 volume:
-  min_rows: 427         # about 90% of today's count, 475
+  min_rows: 456         # about 90% of today's count, 507
 
 on_violation: quarantine   # quarantine | halt — both stop the run;
                            # quarantine also saves offending rows to data/quarantine/

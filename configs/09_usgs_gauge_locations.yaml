@@ -1,5 +1,5 @@
 name: usgs_gauge_locations
-description: USGS stream monitoring-location points (one row per site) in the AOI, the geometry spine for gauge time series.
+description: USGS stream, tidal-stream, ocean and coastal monitoring-location points (one row per site) in the AOI, the geometry spine for gauge time series.
 
 tool: ogr2ogr
 
@@ -9,7 +9,7 @@ source:
 
 filter:
   bbox: aoi                         # reads configs/_aoi.yaml; the API accepts bbox server-side
-  where: "site_type_code = 'ST'"    # stream sites only
+  where: "site_type_code IN ('ST', 'OC') OR site_type_code LIKE 'ST-%' OR site_type_code LIKE 'OC-%'"   # stream and ocean sites and their subtypes (ST-TS tidal stream, OC-CO coastal)
 
 output:
   dir: data/bronze
@@ -26,9 +26,14 @@ notes: >
   Follows the AOI, not a state name, so it moves with _aoi.yaml. The bbox
   also catches gauges just outside the county/state line; that's acceptable
   at bronze, and clipping happens downstream if wanted.
-  This is ALL stream sites in the AOI, not just gauges with discharge (00060)
-  or gauge-height (00065) records. Narrowing happens downstream by joining
-  to a separate time-series config on id = monitoring_location_id.
+  This is ALL stream, tidal-stream, ocean and coastal sites in the AOI, not
+  just gauges with discharge (00060) or gauge-height (00065) records.
+  Narrowing happens downstream by joining to a separate time-series config
+  on id = monitoring_location_id.
+  Tidal-stream (ST-TS) and ocean/coastal (OC, OC-CO) sites are included
+  because daily values exist for them: with stream sites only, 4 of the 47
+  daily sites had no location row. Site types in the AOI on 2026-10-29:
+  ST 475, ST-TS 4, OC 1, OC-CO 27.
   Geometry lives only in this config; time-series configs are tabular.
   A free USGS API key is needed for more than a few queries/hour. The key
   goes in the environment, never in this YAML.
