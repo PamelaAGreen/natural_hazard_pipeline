@@ -118,8 +118,8 @@ in the silver CRS (the "rebuild" branch of the bbox rule). The polygon
 repair still wraps the result, so a union that comes out as one polygon
 is stored as a MULTIPOLYGON.
 
-Output naming: `silver_` + the source name (`bronze_hcad_parcels` →
-`silver_hcad_parcels.parquet`).
+Output naming: `silver_` + the source name (`bronze_census_tracts` →
+`silver_census_tracts.parquet`).
 
 ## Verify block (run all of them, report as one table)
 
@@ -134,19 +134,29 @@ ls -lh data/bronze/{input_file} data/silver/{output_file}
 
 # 3. The payoff: same small-area query, both files, timed
 # (.timer is a CLI dot command; it only works on stdin, not with -c)
-# The window coordinates are in degrees and assume silver_crs is EPSG:4326.
-# Bronze side: use the bronze geometry column ({native_geometry}, e.g.
-# Shape for HCAD) and, if bronze isn't in the silver CRS, transform the
+# The window is 0.1° × 0.1°, centred on the centre of the AOI box in
+# configs/_aoi.yaml (the same window scripts/02_optimize_silver.sh uses).
+# Compute it from the AOI values; never type coordinates by hand:
+#   {win_w} = (west + east) / 2 - 0.05    {win_e} = (west + east) / 2 + 0.05
+#   {win_s} = (south + north) / 2 - 0.05  {win_n} = (south + north) / 2 + 0.05
+# The coordinates are in degrees and assume silver_crs is EPSG:4326.
+# Bronze side: use the bronze geometry column ({native_geometry}, usually
+# `geometry`) and, if bronze isn't in the silver CRS, transform the
 # window into crs.native, or the query silently returns 0 rows.
+# Silver side: the bbox test is a fast first pass, and the exact
+# ST_Intersects makes the result match the bronze query (and the script).
+# Use <= and >=: strict < and > drop features sitting on the window's edge.
 duckdb <<'EOF'
 LOAD spatial; SET enable_progress_bar=false;
 .timer on
 SELECT count(*) FROM read_parquet('data/bronze/{input_file}')
 WHERE ST_Intersects({native_geometry},
-  ST_Transform(ST_MakeEnvelope(-95.40, 29.70, -95.30, 29.80),
+  ST_Transform(ST_MakeEnvelope({win_w}, {win_s}, {win_e}, {win_n}),
                '{aoi.silver_crs}', '{crs.native}', always_xy := true));
 SELECT count(*) FROM read_parquet('data/silver/{output_file}')
-WHERE bbox.xmin < -95.30 AND bbox.xmax > -95.40 AND bbox.ymin < 29.80 AND bbox.ymax > 29.70;
+WHERE bbox.xmin <= {win_e} AND bbox.xmax >= {win_w}
+  AND bbox.ymin <= {win_n} AND bbox.ymax >= {win_s}
+  AND ST_Intersects(geometry, ST_MakeEnvelope({win_w}, {win_s}, {win_e}, {win_n}));
 EOF
 
 # 4. Polygon layers only: no invalid geometry left (must be 0)
@@ -157,7 +167,7 @@ FROM read_parquet('data/silver/{output_file}');"
 ```
 
 When bronze is already in the silver CRS, drop the `ST_Transform`
-around the window and use `ST_MakeEnvelope(-95.40, 29.70, -95.30, 29.80)`
+around the window and use `ST_MakeEnvelope({win_w}, {win_s}, {win_e}, {win_n})`
 directly.
 
 Report: rows (must match; with a merge, how many IDs were merged and how
