@@ -11,3 +11,4 @@
   measure in silver_crs.
 ## Git
 - Commit messages describe the change; never mention course weeks.
+  No Co-Authored-By lines.
