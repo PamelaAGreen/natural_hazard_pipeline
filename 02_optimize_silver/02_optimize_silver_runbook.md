@@ -27,11 +27,10 @@ bronze files in data/bronze/ have a geometry column. Do not run anything.
 ```
 
 **Should happen:** the card echoed accurately (this catches a model that
-will later invent numbers). Eleven bronze Parquet files: eight with
-geometry (overture_buildings, hcad_parcels, fema_nfhl, census_tracts,
-tiger_counties, usgs_gauge_locations, usace_nsi_structures,
-usgs_wbd_huc12) and three without (usfs_wildfire,
-usgs_gauge_series_catalog, usgs_gauge_daily).
+will later invent numbers). Ten bronze Parquet files: seven with
+geometry (overture_buildings, fema_nfhl, census_tracts, tiger_counties,
+usgs_gauge_locations, usace_nsi_structures, usgs_wbd_huc12) and three
+without (usfs_wildfire, usgs_gauge_series_catalog, usgs_gauge_daily).
 
 ## Prompt 1 — The easy one first (already 4326)
 
@@ -50,27 +49,23 @@ ships a `bbox` column, so the skill's bbox rule keeps it.
 
 **Check yourself:** the `ORDER BY ST_Hilbert(...)` line uses the AOI box.
 
-**Expect:** about the same size as bronze, ~50× faster.
+**Expect:** about the same size as bronze (−0.1%), about 3× faster on the
+window (0.111 s → 0.039 s).
 
-## Prompt 2 — CRS unification (HCAD parcels)
+## Prompt 2 — CRS unification (census tracts)
 
 ```
 /02-write-optimal-geoparquet
 
-Optimize bronze_hcad_parcels. Config says native EPSG:2278, so this one
+Optimize bronze_census_tracts. Config says native EPSG:4269, so this one
 needs the transform to 4326.
 
-- The geometry column is Shape. Rename it to geometry in silver:
-  EXCLUDE (Shape) and output ST_Transform(Shape, ...) AS geometry. This
-  is my explicit decision for consistency across silver.
-- Drop Shape_bbox (ogr2ogr's bbox, in feet) and build a new 4326 bbox.
-  Keep Shape_Length and Shape_Area.
-- For the bronze timing query, transform the envelope into 2278 and
-  use Shape.
+- Drop geometry_bbox (ogr2ogr's bbox, in 4269) and build a new 4326 bbox.
+- For the bronze timing query, transform the envelope into 4269.
 - You may overwrite the existing silver file.
 
-Show me the final command before running. Record the rename and drop
-in the config 02 notes.
+Show me the final command before running. Record the drop in the config
+04 notes.
 ```
 
 **Should happen:** the full template with `ST_Transform` and
@@ -79,48 +74,52 @@ in the config 02 notes.
 **If the geometries land near (0, 0):** axis order went wrong. Confirm
 `always_xy := true` survived into the command.
 
-**Expect:** smaller and ~60–70× faster.
+**Expect:** a small file that grows slightly (+21.7%), and a window query
+so fast (0.028 s → 0.003 s) that it's within noise.
 
 ## Prompt 3 — The rest of the vectors
 
 ```
 Optimize the remaining vector bronze files one at a time with the
 02-write-optimal-geoparquet skill, in this order:
-fema_nfhl (native 4269 — transform), census_tracts (native 4269 —
-transform), tiger_counties (native 4269 — transform),
-usgs_gauge_locations (native 4326), usace_nsi_structures (native 4326),
-usgs_wbd_huc12 (native 4326)
+fema_nfhl (native 4269 — transform), tiger_counties (native 4269 —
+transform), usgs_gauge_locations (native 4326), usace_nsi_structures
+(native 4326), usgs_wbd_huc12 (native 4326)
 
 One per task as the skill requires. Follow the skill's bbox rule for
 each file. Verify table after each, then wait for me before starting
 the next file.
 
 For this batch, you may overwrite the existing silver file for each of
-the six files; still show me each command and wait for my go before
+the five files; still show me each command and wait for my go before
 running. Record any column drops or renames in that file's config notes.
 ```
 
-**Should happen:** six more silver files.
+**Should happen:** five more silver files. FEMA is the exception to "one
+file, one skill run": bronze has one repeated `FLD_AR_ID`, which config
+03's `silver: merge_duplicates_on` key merges. Only the script does that,
+so build FEMA with `scripts/02_optimize_silver.sh fema_nfhl` (8,347 rows
+in, 8,346 out).
 
-- **Transform files (FEMA, tracts, counties):** ogr2ogr's
+- **Transform files (FEMA, counties):** ogr2ogr's
   `geometry_bbox` is dropped and a 4326 `bbox` is rebuilt.
 - **No-transform files (gauges, NSI, HUC12):** the outward-rounding
   check runs first; at 0 rows outside, `geometry_bbox` is kept and
   renamed to `bbox`.
-- **Small files (tracts, counties, gauges, HUC12):** expect noise. The
-  point is the pattern, not the savings.
+- **Small files (counties, gauges, HUC12):** expect noise. The point is
+  the pattern, not the savings.
 
 ## Prompt 4 — The proof post
 
 ```
-Build one summary table for all eight silver files: file, bronze size,
+Build one summary table for all seven vector silver files: file, bronze size,
 silver size, size change, bronze rows, silver rows, and the timed
 windowed query on each pair. Bronze queries use each file's native CRS
 and geometry column. DuckDB, show the commands first.
 ```
 
-**Should happen:** rows identical everywhere, large layers smaller and
-much faster. Screenshot it.
+**Should happen:** rows identical everywhere except FEMA (one fewer after
+the merge), large layers smaller and faster. Screenshot it.
 
 **For the post:** mention that bronze runs an exact `ST_Intersects` and
 silver a cheaper bbox check.
@@ -133,7 +132,7 @@ query. The card is allowed — cards are your field manual and they're
 always allowed. Memorizing commands is not the skill; making the seven
 decisions quickly is.
 
-### My solution
+### My solution (from the Harris County run, the course example)
 
 From the repo root, with `mgis` active. Output goes to `cold_test/` so the
 real silver files aren't touched (`mkdir -p cold_test` first), then
@@ -204,8 +203,8 @@ Notes:
   hand-typed test; the skill and the script read the box from
   `_aoi.yaml`.
 - The bronze query uses a degree window on FEMA's EPSG:4269 data, which is
-  close enough at this scale. For HCAD (feet), transform the window into
-  EPSG:2278 first, or the query returns 0 rows.
+  close enough at this scale. For a layer stored in feet or meters,
+  transform the window into its CRS first, or the query returns 0 rows.
 - Use `<=` and `>=` in the bbox test: strict `<` and `>` drop features
   sitting exactly on the window's edge.
 
@@ -245,8 +244,9 @@ Run from the repo root with `mgis` active:
 
 ```bash
 scripts/02_optimize_silver.sh fema_nfhl cold_test        # write to a test folder
-scripts/02_optimize_silver.sh --force hcad_parcels       # overwrite data/silver/
-scripts/02_optimize_silver.sh --force --if-changed hcad_parcels   # skip if bronze unchanged
+scripts/02_optimize_silver.sh --force census_tracts      # overwrite data/silver/
+scripts/02_optimize_silver.sh --force --if-changed census_tracts   # skip if bronze unchanged
+scripts/02_optimize_silver.sh --force fema_nfhl          # also merges same-ID rows (config 03)
 scripts/02_optimize_silver.sh --force usgs_gauge_daily   # a table: casts and sort from config 11
 ```
 

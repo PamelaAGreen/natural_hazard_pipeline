@@ -54,15 +54,21 @@ Used by this step (elsewhere in the repo):
 `scripts/02_optimize_silver.sh <layer> [output_dir]` follows the same
 rules as the skill, so its output matches the skill's silver files:
 
-- **Same bbox rule** as the skill (below), and the same CRS handling:
-  the source CRS comes from the config, so the geometry is labelled the
-  same way the skill labels it.
+- **Same bbox rule** as the skill (below), and the same CRS handling,
+  except where the source CRS comes from: the script reads it from the
+  bronze file's own metadata, the skill from the config's `crs.native`.
 - **`--force`** overwrites an existing silver file. Without it, an
   existing file stops the script.
 - **Safe write:** the new file is written next to the old one first and
   only moved into place when its row count matches bronze.
 - **`--if-changed`** skips the layer when the bronze file isn't newer than
   the silver file, so the nightly run does no work on unchanged data.
+- **Same-ID rows:** if the layer's config has `silver: merge_duplicates_on`
+  (FEMA uses `FLD_AR_ID`), rows that share that column are merged into one
+  geometry with `ST_Union_Agg`, but only if all their other columns are
+  identical; if they differ, the script stops and names the IDs. It prints
+  how many IDs it merged, and silver has that many fewer rows than bronze.
+  The script does this; the skill doesn't, so build FEMA with the script.
 - **Tables:** when bronze has no geometry column, the script uses the
   `silver:` keys in the layer's config instead: `cast` (e.g.
   `"value:DOUBLE,time:DATE"`) and `sort` (a column list). Casts use
@@ -76,12 +82,11 @@ by hand.
 
 ## Layers
 
-Eight vector layers and one table, all on the Harris County AOI:
+Seven vector layers and one table, all on the Rhode Island AOI:
 
 | Layer | Source | Native CRS | Geometry |
 |---|---|---|---|
 | overture_buildings | Overture Maps | 4326 | polygons |
-| hcad_parcels | Harris County Appraisal District | 2278 | polygons |
 | usace_nsi_structures | USACE National Structure Inventory | 4326 | points |
 | fema_nfhl | FEMA National Flood Hazard Layer | 4269 | polygons |
 | census_tracts | Census TIGER | 4269 | polygons |
@@ -106,87 +111,99 @@ geometry) and the NLCD land cover raster (a COG, not GeoParquet).
 - **No transform:** run the outward-rounding check against the
   geometry's extent. If 0 rows fall outside their box, keep the values
   and rename the column to `bbox`. Otherwise, rebuild it as doubles.
-- **Why:** the first Overture attempt rebuilt its bbox as full-precision
-  doubles, which compressed about 3× worse and made silver 14% bigger
-  than bronze. Overture and ogr2ogr both store float32-precision,
+- **Why** (from the Harris County run, the course example): the first
+  Overture attempt rebuilt its bbox as full-precision doubles, which
+  compressed about 3× worse and made silver 14% bigger than bronze. Overture and ogr2ogr both store float32-precision,
   outward-rounded values that compress well and are safe as a
   prefilter. On NSI, keeping the float32 bbox and sorting nearly halved
   that column.
-- **Every layer follows the rule,** including gauge locations, which was
-  first built with a rebuilt double bbox before the rule existed. It now
-  keeps its float32 `geometry_bbox` renamed to `bbox` (recorded in
-  config 09).
+- **Every layer follows the rule.** Here, Overture keeps its own `bbox`;
+  NSI, HUC12 and the gauge locations keep their float32 `geometry_bbox`
+  renamed to `bbox`; FEMA, tracts and counties are transformed, so their
+  `geometry_bbox` is dropped and a 4326 `bbox` is rebuilt.
 
-**One geometry column name:** HCAD's `Shape` is renamed to `geometry` in
-silver, so every later step can assume one name. Recorded in config 02.
+**One geometry column name:** silver always calls it `geometry`; the
+script renames any other name (a File Geodatabase's `Shape`, for example).
+None of this area's layers needed that.
 
-**CRS facts from bronze:** FEMA NFHL is EPSG:4269, not 4326 as the kit
-assumes; HCAD is EPSG:2278 (Texas South Central, US feet). The
-4269 → 4326 transform doesn't visibly move coordinates at this scale.
+**CRS facts from bronze:** FEMA NFHL, census tracts and TIGER counties
+are EPSG:4269, not 4326 as the kit assumes. The 4269 → 4326 transform
+doesn't visibly move coordinates at this scale.
 
 ## Results
 
+From the Rhode Island build, 2026-10-29.
+
 | Layer | Bronze size | Silver size | Size change | Rows | Bronze query | Silver query | Speedup |
 |---|---|---|---|---|---|---|---|
-| hcad_parcels | 277.4 MB | 270.3 MB | −2.6% | 1,546,850 | 0.570 s | 0.008 s | ~71× |
-| overture_buildings | 231.4 MB | 231.5 MB | +0.04% | 1,985,637 | 0.442 s | 0.009 s | ~49× |
-| usace_nsi_structures | 204.4 MB | 157.0 MB | −23.2% | 1,948,768 | 0.269 s | 0.005 s | ~54× |
-| fema_nfhl | 61.5 MB | 49.0 MB | −20.4% | 10,806 | 0.172 s | 0.002 s | ~86× |
-| census_tracts | 1.08 MB | 1.23 MB | +13.9% | 1,115 | 0.030 s | 0.001 s | ~30× |
-| usgs_wbd_huc12 | 375 KB | 367 KB | −2.3% | 83 | 0.002 s | 0.001 s | noise |
-| tiger_counties | 353 KB | 439 KB | +24.4% | 8 | 0.026 s | 0.001 s | ~26× |
-| usgs_gauge_locations | 36.6 KB | 25.6 KB | −29.9% | 158 | 0.001 s | 0.001 s | noise |
-| **Total** | **776.6 MB** | **709.9 MB** | **−8.6%** | | | | |
+| overture_buildings | 78.2 MB | 78.1 MB | −0.1% | 630,131 | 0.111 s | 0.039 s | ~3× |
+| usace_nsi_structures | 53.2 MB | 43.0 MB | −19.3% | 500,844 | 0.062 s | 0.014 s | ~4× |
+| fema_nfhl | 69.7 MB | 61.2 MB | −12.2% | 8,347 → 8,346 | 0.187 s | 0.124 s | ~1.5× |
+| usgs_wbd_huc12 | 1.69 MB | 1.76 MB | +3.9% | 76 | 0.004 s | 0.003 s | noise |
+| census_tracts | 507 KB | 617 KB | +21.7% | 250 | 0.028 s | 0.003 s | noise |
+| tiger_counties | 73.1 KB | 74.4 KB | +1.7% | 5 | 0.026 s | 0.001 s | noise |
+| usgs_gauge_locations | 57.3 KB | 43.5 KB | −24.0% | 507 | 0.002 s | <0.001 s | noise |
+| **Total** | **203.5 MB** | **184.7 MB** | **−9.2%** | | | | |
 
-Rows match bronze exactly on every layer. Times are single runs on a
-0.1° × 0.1° window over central Houston; anything under about 10 ms is
-noise. Bronze runs an exact `ST_Intersects` and silver a cheaper bbox
-check, so the speedup is partly the sort and partly the cheaper test.
-Silver returns a few more rows in the window, as a bbox prefilter
-should: it over-includes and never misses.
+Rows match bronze on every layer except FEMA, where silver has one fewer
+(the merged same-ID pair). Times are single runs on a 0.1° × 0.1° window
+at the centre of the AOI (−71.545, 41.505 to −71.445, 41.605); anything
+under about 10 ms is noise. Bronze runs an exact `ST_Intersects` and
+silver a cheaper bbox check, so the speedup is partly the sort and partly
+the cheaper test. In this window both return the same rows (11,012
+buildings, 6,923 structures, 316 flood zones, 16 gauge sites, 11 tracts,
+7 watersheds, 2 counties); the silver query also ends with the exact
+`ST_Intersects`.
 
-**Takeaway:** big unsorted sources shrink and get roughly 50–85× faster;
-pre-sorted Overture holds even on size but still speeds up; tiny files
-grow slightly or show noise.
+**Takeaway:** the big layers shrink (NSI −19.3%, FEMA −12.2%) or hold even
+(Overture −0.1%) and the windowed query runs about 1.5–4× faster; tiny
+files grow slightly or show noise.
 
-**Since the first build** (the table above, Oct 18):
+**Also in this build:**
 
-- **Overture** moved to release `2026-10-21.0`: 1,989,859 rows, bronze
-  231.8 MB, silver 231.4 MB, ~54× faster.
-- **Gauge locations** silver is now 23.1 KB, with the float32 bbox.
-- **Gauge daily values** (Oct 24): 853,804 rows, bronze 20.0 MB, silver
-  20.1 MB. Casting and sorting a table doesn't shrink it, and there's no
+- **FEMA same-ID merge.** Bronze has two rows with `FLD_AR_ID`
+  `44007C_3901` (a normal polygon and a sliver). Silver merges them into
+  one MultiPolygon, so FEMA has 8,346 rows against 8,347 in bronze.
+- **Geometry repair.** FEMA has 14 invalid geometries in bronze (one of
+  them is the large `44007C_3901` polygon, made valid by the merge, which
+  is why the silver script counts 13); the other polygon layers have
+  none. Silver has no invalid or empty geometries, and every row is a
+  MULTIPOLYGON.
+- **Gauge locations** are 507 sites after the tidal and coastal sites
+  were added; silver is 43.5 KB with the float32 bbox.
+- **Gauge daily values** are a table: 182,462 rows, bronze 4.26 MB,
+  silver 4.28 MB. Casting and sorting doesn't shrink it, and there's no
   spatial query to speed up; the gain is typed columns.
-- **Geometry repair** (Oct 24): all six polygon layers rebuilt and
-  refreshed. Invalid geometries went from 118 to 0 (HCAD) and 16 to 0
-  (FEMA); the other four had none. Row counts unchanged, no empty
-  geometries, every row now MULTIPOLYGON.
+- **Nightly:** in the nightly test run all seven silver files were
+  skipped as up to date.
 
 ## Lessons
 
 - **Pre-sorted sources hold even on size.** Overture already ships
-  spatially sorted, so there was little left to gain on disk. The gain
-  is query speed and even row groups. (Also noted on the card.)
-- **Small files don't benefit, and that's fine.** Tracts and counties
-  grew 14–24% even though the uncompressed data was identical; the
+  spatially sorted: silver is 0.1% smaller than bronze. The gain is
+  query speed (about 3×) and even row groups. (Also noted on the card.)
+- **Small files don't benefit, and that's fine.** Tracts grew 21.7% and
+  counties 1.7% even though the uncompressed data was identical; the
   likely cause is the Parquet writer (ogr2ogr vs. DuckDB), not the data
-  or sort. Gauges and HUC12 "shrank" only because DuckDB writes less
-  file overhead. Not worth tuning at a few hundred KB.
+  or sort. Gauges "shrank" (−24.0%) only because DuckDB writes less file
+  overhead. Not worth tuning at a few hundred KB.
 - **Check the bronze timing query's CRS.** A degree-based window run
-  against HCAD's feet coordinates silently returns 0 rows. Transform the
-  window into each bronze file's native CRS.
+  against a layer stored in feet or meters (a state plane CRS) silently
+  returns 0 rows. Transform the window into each bronze file's native CRS.
 - **`.timer on` needs stdin.** DuckDB's dot commands don't work with
   `duckdb -c`, so the skill's timed query runs through a heredoc.
 - **Give `ST_Transform` the source CRS.** Without it, DuckDB reads the CRS
   from the file and labels the result with a full EPSG:4326 definition
   instead of `OGC:CRS84`. The data is the same, but the column type
-  differs, which would have changed four lake tables on the first nightly
-  run. The script now gives the source CRS from the config, as the skill
-  does.
-- **The script and the skill must follow the same rules.** The first
-  version of the script always rebuilt the bbox, so it would have made
-  different silver files from the skill's. Testing all eight layers
-  against the current silver files is what caught that.
+  differs, which would have changed the lake tables of the transformed
+  layers on the first nightly run. The script gives the source CRS it
+  reads from the bronze file; the skill gives it from the config.
+- **The script and the skill must follow the same rules.** (From the
+  Harris County run, the course example.) The first version of the
+  script always rebuilt the bbox, so it would have made different silver
+  files from the skill's. Testing all eight layers against the current
+  silver files is what caught that. (The FEMA merge is currently
+  script-only.)
 
 ## Not done here
 
