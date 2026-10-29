@@ -1,15 +1,15 @@
 name: census_tracts
-description: 2020 census tracts for Harris County, our aggregation geography.
+description: 2020 census tracts for the AOI counties, our aggregation geography.
 
 tool: ogr2ogr
 
 source:
-  url: https://www2.census.gov/geo/tiger/TIGER2020/TRACT/tl_2020_48_tract.zip
-  layer: tl_2020_48_tract
+  url: https://www2.census.gov/geo/tiger/TIGER2020/TRACT/tl_2020_44_tract.zip
+  layer: tl_2020_44_tract
 
 filter:
   bbox: none
-  where: "COUNTYFP = '201'"   # attribute filter beats bbox here: exact county match
+  where: "COUNTYFP IN ('001','003','005','007','009')"   # attribute filter beats bbox here: exact county match
 
 output:
   dir: data/bronze
@@ -21,7 +21,7 @@ crs:
   native: EPSG:4269   # NAD83. Land raw; we standardize later.
 
 notes: >
-  The file is all of Texas; the where-clause takes just Harris County.
+  The file is the whole state; the where-clause names the five AOI counties.
   A bbox would clip neighbors' tracts at the county line — the attribute
   filter is the right tool. Good teaching moment.
   Silver (2026-10-18): geometry_bbox (ogr2ogr's bbox, in EPSG:4269)

@@ -1,5 +1,5 @@
 name: tiger_counties
-description: County polygons for the 8 metro counties, geometry for the wildfire join.
+description: County polygons for the 5 AOI counties, geometry for the wildfire join.
 
 tool: ogr2ogr
 
@@ -9,7 +9,7 @@ source:
 
 filter:
   bbox: none
-  where: "GEOID IN ('48201','48039','48071','48157','48167','48291','48339','48473')"
+  where: "GEOID IN ('44001','44003','44005','44007','44009')"
 
 output:
   dir: data/bronze
@@ -21,7 +21,7 @@ crs:
   native: EPSG:4269
 
 notes: >
-  Eight rows. Smallest pipeline in the project — same pattern as the
+  Five rows. Smallest pipeline in the project — same pattern as the
   biggest one, which is the point. Pairs with 05_usfs_wildfire.
   Silver (2026-10-18): geometry_bbox (ogr2ogr's bbox, in EPSG:4269)
   dropped in silver_tiger_counties, replaced by a 4326 bbox; bronze keeps

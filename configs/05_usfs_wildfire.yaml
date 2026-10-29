@@ -1,5 +1,5 @@
 name: usfs_wildfire
-description: USFS Wildfire Risk to Communities county-level scores for the Houston metro.
+description: USFS Wildfire Risk to Communities county-level scores for the AOI counties.
 
 tool: duckdb
 
@@ -10,7 +10,7 @@ source:
 filter:
   bbox: none
   where: >
-    GEOID IN ('48201','48039','48071','48157','48167','48291','48339','48473')
+    GEOID IN ('44001','44003','44005','44007','44009')
 
 output:
   dir: data/bronze
@@ -22,7 +22,7 @@ crs:
   native: none
 
 notes: >
-  An Excel sheet, filtered to the 8 metro county GEOIDs. DuckDB reads
+  An Excel sheet, filtered to the 5 AOI county GEOIDs. DuckDB reads
   xlsx directly (INSTALL excel). Download the file locally first, then
   read — simpler than fighting remote xlsx. Geometry comes from
   06_tiger_counties; the join happens downstream, not at ingest.

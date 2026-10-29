@@ -44,7 +44,7 @@ notes: >
   405 Method Not Allowed, and GDAL's /vsicurl and /vsicurl_streaming fail
   to open the URL. Setting CPL_VSIL_CURL_USE_HEAD=NO did not help (tested
   with GDAL 3.12.4).
-  fmt=fs with bbox was tested on a downtown Houston box of about
+  fmt=fs with bbox was tested on a small downtown box of about
   1 km x 0.8 km: 285 features, the same as fmt=fc.
   Size (measured, first run 2026-10-17): 1,948,768 structures. The temp
   .geojsonl was 1,746,346,076 bytes (1.6 GB), downloaded in a single

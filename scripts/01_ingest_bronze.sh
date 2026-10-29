@@ -148,6 +148,11 @@ aoi_value() {
   awk -v key="$1" '$1 == key":" { print $2; exit }' "$AOI_FILE"
 }
 
+# The county FIPS codes in _aoi.yaml's county_fips list, space-separated
+aoi_counties() {
+  sed -n 's/^county_fips:[^[]*\[\(.*\)\].*/\1/p' "$AOI_FILE" | tr -d "\"' " | tr ',' ' '
+}
+
 # The config whose name: is <layer>, or nothing
 config_for() {
   local cfg
@@ -249,8 +254,8 @@ replace_and_log() {
   fi
   local native
   native=$(cfg_value "$cfg" crs native)
-  echo "$(date '+%Y-%m-%d %H:%M:%S')  ${layer}  ${count}${status}  native=${native:-none}  config=${cfg}" | tee -a "$LOG_FILE"
-  CURRENT_LAYER=""
+  echo "$(date '+%Y-%m-%d %H:%M:%S')  ${layer}  ${count}${status}  native=${native:-none}  config=${cfg}${LOG_NOTE:+  $LOG_NOTE}" | tee -a "$LOG_FILE"
+  CURRENT_LAYER=""; LOG_NOTE=""
 }
 
 # Bronze output path, and the temp path it is written to first
@@ -300,34 +305,94 @@ land_hcad() {
   finish_vector "$layer" "$cfg" "$tmp" "$out" "$zip"
 }
 
-# 03: the portal URL redirects to a dated ZIP with no .zip in its own
-# path; download it, then name it after the final URL (FEMA's own name)
+# 03: one county ZIP per county_fips in _aoi.yaml; source.url holds {fips}.
+# Each portal URL redirects to a dated ZIP with no .zip in its own path.
+# All ZIPs download first; each county's layer goes to its own temp
+# Parquet; one DuckDB UNION ALL then writes the bronze file, after checking
+# that the columns match and FLD_AR_ID is never NULL or shared between
+# counties. Any failure leaves the bronze file untouched.
 land_fema() {
-  local layer="$1" cfg="$2" url shp src_layer part final zip out tmp
+  local layer="$1" cfg="$2" url shp src_layer out tmp fips fips_list county_url
+  local part final zip ptmp spatial cols="" union="" ids="" bad nulls cross dup_n dup_ids n
+  local zips=() parts=()
   url=$(cfg_require "$cfg" source url)
   shp=$(cfg_require "$cfg" source shp_path)
   src_layer=$(cfg_require "$cfg" source layer)
+  [[ "$url" == *"{fips}"* ]] || die "$cfg: source.url has no {fips} placeholder"
+  fips_list=$(aoi_counties)
+  [[ -n "$fips_list" ]] || die "$AOI_FILE has no county_fips"
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
-  part="${TMP_DIR}/${layer}.download"
-  claim_temp "$tmp" "$part"
-  echo "Downloading $url"
-  final=$("${CURL[@]}" -o "$part" -w '%{url_effective}' "$url")
-  final="${final%%\?*}"
-  zip="${TMP_DIR}/$(basename "$final")"
-  if [[ "$zip" != *.zip ]]; then
-    show_head "$part"
-    die "FEMA redirected to '$final', not a .zip"
+  spatial="INSTALL spatial; LOAD spatial;"
+  claim_temp "$tmp"
+
+  # 1. Download every county ZIP before converting anything
+  for fips in $fips_list; do
+    county_url=$(sed "s/{fips}/${fips}/" <<<"$url")
+    part="${TMP_DIR}/${layer}_${fips}.download"
+    claim_temp "$part"
+    echo "Downloading $county_url"
+    final=$("${CURL[@]}" -o "$part" -w '%{url_effective}' "$county_url")
+    final="${final%%\?*}"
+    zip="${TMP_DIR}/$(basename "$final")"
+    if [[ "$zip" != *.zip ]]; then
+      show_head "$part"
+      die "FEMA redirected to '$final', not a .zip"
+    fi
+    claim_temp "$zip"
+    mv "$part" "$zip"
+    echo "Saved as $zip"
+    if ! unzip -tq "$zip" > /dev/null; then
+      show_head "$zip"
+      die "$zip is not a valid ZIP"
+    fi
+    zips+=("$zip")
+  done
+
+  # 2. Each county's layer to its own temp Parquet
+  for zip in "${zips[@]}"; do
+    ptmp="${TMP_DIR}/${layer}_$(basename "$zip" .zip).parquet"
+    claim_temp "$ptmp"
+    ogr2ogr -f Parquet "$ptmp" "/vsizip/${zip}/${shp}" "$src_layer" \
+      -lco COMPRESSION=ZSTD
+    parts+=("$ptmp")
+    echo "$ptmp: $(count_rows "$ptmp") rows"
+  done
+  n=${#parts[@]}
+
+  # 3. Same columns (name and type) in every county; FLD_AR_ID never NULL
+  # and never in more than one county. Fails before bronze is touched.
+  for ptmp in "${parts[@]}"; do
+    cols+="${cols:+ UNION ALL }SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM read_parquet('${ptmp}'))"
+    union+="${union:+ UNION ALL BY NAME }SELECT * FROM read_parquet('${ptmp}')"
+    ids+="${ids:+ UNION ALL }SELECT FLD_AR_ID, '${ptmp}' AS county FROM read_parquet('${ptmp}')"
+  done
+  bad=$(duckdb -noheader -list -c "${spatial}
+    SELECT column_name || ' ' || column_type || ': in ' || count(*) || ' of ${n} counties'
+    FROM (${cols}) GROUP BY column_name, column_type HAVING count(*) <> ${n};")
+  [[ -z "$bad" ]] || die "County files differ in columns:"$'\n'"$bad"
+  # A repeat within one county passes (bronze stays raw, both rows kept);
+  # it is printed and added to the log line.
+  nulls=$(duckdb -noheader -list -c "SELECT count(*) FROM (${ids}) WHERE FLD_AR_ID IS NULL;")
+  [[ "$nulls" =~ ^[0-9]+$ && "$nulls" -eq 0 ]] || die "FLD_AR_ID is NULL in ${nulls} rows"
+  cross=$(duckdb -noheader -list -c "
+    SELECT coalesce(string_agg(FLD_AR_ID, ', '), '') FROM (
+      SELECT FLD_AR_ID FROM (${ids}) GROUP BY FLD_AR_ID HAVING count(DISTINCT county) > 1);")
+  [[ -z "$cross" ]] || die "FLD_AR_ID appears in more than one county: ${cross}"
+  dup_n=$(duckdb -noheader -list -c "
+    SELECT count(*) FROM (SELECT 1 FROM (${ids}) GROUP BY FLD_AR_ID, county HAVING count(*) > 1);")
+  dup_ids=$(duckdb -noheader -list -c "
+    SELECT coalesce(string_agg(FLD_AR_ID || ' x' || n, ', '), '') FROM (
+      SELECT FLD_AR_ID, count(*) AS n FROM (${ids}) GROUP BY FLD_AR_ID, county HAVING count(*) > 1);")
+  echo "FLD_AR_ID: never NULL, none shared between counties; columns match"
+  if [[ "$dup_n" -gt 0 ]]; then
+    echo "FLD_AR_ID repeated within one county (both rows kept in bronze): ${dup_n} IDs: ${dup_ids}"
+    LOG_NOTE="dup_ids_within_county=${dup_n} [${dup_ids}]"
   fi
-  claim_temp "$zip"
-  mv "$part" "$zip"
-  echo "Saved as $zip"
-  if ! unzip -tq "$zip" > /dev/null; then
-    show_head "$zip"
-    die "$zip is not a valid ZIP"
-  fi
-  ogr2ogr -f Parquet "$tmp" "/vsizip/${zip}/${shp}" "$src_layer" \
-    -lco COMPRESSION=ZSTD
-  finish_vector "$layer" "$cfg" "$tmp" "$out" "$zip"
+
+  # 4. Combine into the temp file; the usual checks and safe replace follow
+  duckdb -c "${spatial}
+    COPY (${union}) TO '${tmp}' (FORMAT parquet, COMPRESSION zstd);"
+  finish_vector "$layer" "$cfg" "$tmp" "$out" "${zips[@]}" "${parts[@]}"
 }
 
 # 04, 06: zipped shapefile read in place over HTTP, attribute filter
@@ -594,7 +659,7 @@ method_for() {
   case "$1" in
     overture_buildings)    echo "land_duckdb_s3|duckdb read_parquet over S3, AOI bbox filter" ;;
     hcad_parcels)          echo "land_hcad|curl ZIP to data/_tmp, ogr2ogr from the .gdb" ;;
-    fema_nfhl)             echo "land_fema|curl ZIP to data/_tmp, ogr2ogr from the .shp" ;;
+    fema_nfhl)             echo "land_fema|curl one ZIP per county, ogr2ogr each .shp, DuckDB UNION ALL" ;;
     census_tracts)         echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;
     usfs_wildfire)         echo "land_xlsx|curl xlsx to data/_tmp, duckdb read_xlsx" ;;
     tiger_counties)        echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;

@@ -1,5 +1,5 @@
 name: overture_buildings
-description: Building footprints for Harris County from the Overture 2026-10-21 release.
+description: Building footprints for the AOI from the Overture 2026-10-21 release.
 
 tool: duckdb
 
@@ -7,7 +7,7 @@ source:
   url: s3://overturemaps-us-west-2/release/2026-10-21.0/theme=buildings/type=building/*
 
 filter:
-  bbox: aoi   # pushed down via Overture's bbox struct; only Houston crosses the wire
+  bbox: aoi   # pushed down via Overture's bbox struct; only the AOI crosses the wire
 
 output:
   dir: data/bronze

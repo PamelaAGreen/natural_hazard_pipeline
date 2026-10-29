@@ -1,15 +1,15 @@
 name: fema_nfhl
-description: FEMA flood hazard zones for Harris County (the NFHL product).
+description: FEMA flood hazard zones for the AOI counties (the NFHL product), one county ZIP each, combined into one layer.
 
 tool: ogr2ogr
 
 source:
-  url: https://msc.fema.gov/portal/downloadProduct?productID=NFHL_48201C
+  url: https://msc.fema.gov/portal/downloadProduct?productID=NFHL_{fips}C   # {fips} = each county_fips in _aoi.yaml
   shp_path: S_FLD_HAZ_AR.shp   # path inside the zip (from unzip -l): shapefiles at the zip root, no .gdb
   layer: S_Fld_Haz_Ar
 
 filter:
-  bbox: none   # product is keyed to FIPS 48201 (Harris County) at the source
+  bbox: none   # products are keyed to county FIPS at the source
 
 output:
   dir: data/bronze
@@ -18,20 +18,30 @@ output:
 
 crs:
   storage: EPSG:4326
-  native: EPSG:4269   # NAD83, confirmed from the 2026-05-17 shapefile
+  native: EPSG:4269   # NAD83; carried over from the earlier version of this config, confirm on the first run
+
+silver:
+  merge_duplicates_on: FLD_AR_ID   # rows sharing this ID are merged into one MultiPolygon if all their other columns are identical; the build fails if they differ
 
 notes: >
-  Ships as zipped shapefiles; we take one layer (S_Fld_Haz_Ar, the
-  flood hazard areas). FEMA's download endpoint can be moody — cache a
-  copy after the first successful pull. Used in week 8's big join.
-  First run of the 2026-05-17 release (48201C_20260517.zip, run 2026-10-17):
-  10,806 rows, Polygon, 21 fields, 61,521,805 bytes, byte-identical to the
-  previous bronze file. The URL redirects twice to
-  hazards.fema.gov/nfhlv2/output/County/48201C_<date>.zip and has no .zip
-  in its own path, so /vsizip//vsicurl/ fails. Download with curl -L to
-  data/_tmp/ first, then read from the local file. The ZIP holds
-  shapefiles at its root, not a geodatabase. The observed CRS is EPSG:4269
-  (NAD83).
-  Silver (2026-10-18): geometry_bbox (ogr2ogr's bbox, in EPSG:4269)
-  dropped in silver_fema_nfhl, replaced by a 4326 bbox; bronze keeps it.
-  No renames.
+  Ships as zipped shapefiles, one ZIP per county; we take one layer
+  (S_Fld_Haz_Ar, the flood hazard areas) from each and combine them into
+  one bronze file. The county codes come from county_fips in _aoi.yaml:
+  {fips} in source.url becomes each code, giving the product IDs
+  NFHL_<fips>C. FEMA's download endpoint can be moody — cache a copy
+  after the first successful pull. Used in week 8's big join.
+  Each portal URL redirects twice to
+  hazards.fema.gov/nfhlv2/output/County/<fips>C_<date>.zip and has no .zip
+  in its own path, so /vsizip//vsicurl/ fails. Download each with curl -L
+  to data/_tmp/ first, then read from the local file. Counties are released
+  on different dates, so the ZIP names carry different dates. The shapefile
+  name, layer, columns and CRS are carried over from the earlier version of
+  this config; confirm them on the first run. The run fails unless all
+  counties have the same columns, and fails if FLD_AR_ID is NULL or appears
+  in more than one county. A repeat within one county passes: bronze keeps
+  both rows and the log line lists the IDs. The first Rhode Island run had
+  one: the same ID twice in one county, with identical attributes but
+  different geometry (a normal polygon plus a sliver). Silver merges them
+  (silver.merge_duplicates_on).
+  Silver: geometry_bbox (ogr2ogr's bbox, in EPSG:4269) is dropped in
+  silver_fema_nfhl, replaced by a 4326 bbox; bronze keeps it. No renames.

@@ -21,6 +21,14 @@
 #      any existing silver file untouched
 #   6. Checks: file sizes and a timed windowed query on bronze vs silver
 #
+# Rows that share an ID: if the layer's config has silver:
+# merge_duplicates_on: <column>, rows sharing that column's value are
+# merged into one geometry (ST_Union_Agg) before step 2, but only if all
+# their other columns (bbox columns aside) are identical; if they differ
+# the script stops with the IDs and leaves silver untouched. It prints
+# how many IDs were merged. Silver then has fewer rows than bronze, by
+# exactly the number of extra rows folded.
+#
 # Tables (no geometry column in bronze): the layer's config must have a
 # silver: section with cast ("column:TYPE,...") and sort ("col,col,...").
 # Those columns are CAST (a bad value fails loudly), rows are sorted by
@@ -88,6 +96,7 @@ OUT_DIR="${2:-data/silver}"
 IN="data/bronze/bronze_${LAYER}.parquet"
 OUT="${OUT_DIR}/silver_${LAYER}.parquet"
 TMP_OUT="${OUT}.tmp"
+MERGE_TMP="${OUT}.merge.tmp"
 AOI_FILE="configs/_aoi.yaml"
 
 [[ -f "$IN" ]]       || { echo "Input not found: $IN (run from the repo root)" >&2; exit 1; }
@@ -108,7 +117,7 @@ if [[ -e "$TMP_OUT" ]]; then
 fi
 mkdir -p "$OUT_DIR"
 # Remove this run's partial temp file if anything below fails
-trap 'rm -f "$TMP_OUT"' EXIT
+trap 'rm -f "$TMP_OUT" "$MERGE_TMP"' EXIT
 
 # ---- Read the AOI from configs/_aoi.yaml ----
 # Takes the first number after each key, so comments on the line are ignored.
@@ -142,12 +151,14 @@ duckdb -c "INSTALL spatial;" > /dev/null   # no-op if already installed
 
 # ---- 5 (shared). Row counts must match before the file is moved into place ----
 check_and_move() {
-  local bronze_rows silver_rows
+  local bronze_rows silver_rows label=bronze_rows
+  # after a merge, IN is the merged temp file, so this is not the bronze count
+  [[ -z "${MERGE_ON:-}" ]] || label=rows_after_merge
   bronze_rows=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('$IN');")
   silver_rows=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet('$TMP_OUT');")
   echo
   echo "== Row counts (must match) =="
-  echo "bronze_rows=$bronze_rows  silver_rows=$silver_rows"
+  echo "${label}=$bronze_rows  silver_rows=$silver_rows"
   if [[ "$bronze_rows" != "$silver_rows" ]]; then
     echo "Row counts differ; $OUT was not replaced." >&2
     exit 1
@@ -230,7 +241,50 @@ COPY (
   exit 0
 fi
 
-BBOX_COLS=$(q "SELECT string_agg('\"' || column_name || '\"', ', ')
+# ---- Merge rows that share an ID (silver.merge_duplicates_on in the config) ----
+MERGE_ON=""
+MERGE_CFG=""
+for c in configs/[0-9]*.yaml; do
+  if [[ "$(cfg_value "$c" "" name)" == "$LAYER" ]]; then
+    MERGE_CFG="$c"
+    MERGE_ON=$(cfg_value "$c" silver merge_duplicates_on)
+    break
+  fi
+done
+ORIG_IN="$IN"
+if [[ -n "$MERGE_ON" ]]; then
+  [[ "$MERGE_ON" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "Bad silver.merge_duplicates_on in $MERGE_CFG: $MERGE_ON" >&2; exit 1; }
+  OTHER_COLS=$(q "SELECT string_agg('\"' || column_name || '\"', ', ')
+                  FROM (DESCRIBE SELECT * FROM read_parquet('$IN'))
+                  WHERE column_name <> '$GEOM'
+                    AND NOT (column_type LIKE 'STRUCT%' AND lower(column_name) LIKE '%bbox');")
+  [[ "$OTHER_COLS" == *"\"$MERGE_ON\""* ]] || { echo "$MERGE_CFG: $MERGE_ON is not a column of $IN" >&2; exit 1; }
+  # Rows sharing the ID must match on every other column: group by all of
+  # them, and an ID that still lands in more than one group differs
+  CONFLICTS=$(q "WITH m AS (SELECT $OTHER_COLS, count(*) AS n FROM read_parquet('$IN') GROUP BY ALL)
+                 SELECT coalesce(string_agg(DISTINCT \"$MERGE_ON\"::VARCHAR, ', '), '')
+                 FROM (SELECT \"$MERGE_ON\" FROM m GROUP BY 1 HAVING count(*) > 1);")
+  [[ -z "$CONFLICTS" ]] || { echo "Rows sharing $MERGE_ON differ in other columns: $CONFLICTS. Not merged; $OUT was not replaced." >&2; exit 1; }
+  read -r MERGED_IDS EXTRA_ROWS < <(q "WITH m AS (SELECT $OTHER_COLS, count(*) AS n FROM read_parquet('$IN') GROUP BY ALL)
+      SELECT count(*) FILTER (WHERE n > 1), coalesce(sum(n - 1), 0) FROM m;" | tr '|' ' ')
+  BRONZE_ROWS=$(q "SELECT count(*) FROM read_parquet('$IN');")
+  # Single rows keep their geometry as delivered; only groups of two or
+  # more are made valid and unioned
+  duckdb -c "LOAD spatial;
+    COPY (
+      SELECT $OTHER_COLS,
+             CASE WHEN count(*) > 1 THEN ST_Union_Agg(ST_MakeValid(\"$GEOM\"))
+                  ELSE any_value(\"$GEOM\") END AS \"$GEOM\"
+      FROM read_parquet('$IN') GROUP BY ALL
+    ) TO '$MERGE_TMP' (FORMAT PARQUET, COMPRESSION $COMPRESSION);"
+  MERGED_ROWS=$(q "SELECT count(*) FROM read_parquet('$MERGE_TMP');")
+  echo "Merged $MERGED_IDS $MERGE_ON values (folded $EXTRA_ROWS extra rows): bronze_rows=$BRONZE_ROWS  rows_after_merge=$MERGED_ROWS"
+  [[ "$MERGED_ROWS" -eq $((BRONZE_ROWS - EXTRA_ROWS)) ]] \
+    || { echo "Merge row arithmetic is off: $BRONZE_ROWS - $EXTRA_ROWS != $MERGED_ROWS; $OUT was not replaced." >&2; exit 1; }
+  IN="$MERGE_TMP"
+fi
+
+BBOX_COLS=$(q "SELECT coalesce(string_agg('\"' || column_name || '\"', ', '), '')
                FROM (DESCRIBE SELECT * FROM read_parquet('$IN'))
                WHERE column_type LIKE 'STRUCT%' AND lower(column_name) LIKE '%bbox';")
 BBOX_COUNT=$(q "SELECT count(*) FROM (DESCRIBE SELECT * FROM read_parquet('$IN'))
@@ -378,6 +432,7 @@ fi
 
 # ---- 5. Row counts must match before the file is moved into place ----
 check_and_move
+IN="$ORIG_IN"   # sizes and the windowed query compare against real bronze
 
 # ---- 6. Checks ----
 echo
