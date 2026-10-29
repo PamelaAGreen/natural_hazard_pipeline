@@ -1,4 +1,4 @@
-# spatial_pipeline_agent
+# natural_hazard_pipeline
 
 A spatial data pipeline for natural hazard analysis in a user-defined area
 of interest: any US state or set of counties, set in `configs/_aoi.yaml`.
@@ -55,13 +55,13 @@ prompts, in order). Start there for the details.
 | **01 Ingest bronze** | Downloads every source into bronze, safely: an unchanged file is kept, a failed download never replaces a good file | [`01_ingest_bronze/`](01_ingest_bronze/) | `scripts/01_ingest_bronze.sh` | `.claude/skills/01-*` |
 | **02 Optimize silver** | Reprojects, repairs geometry and writes optimized GeoParquet | [`02_optimize_silver/`](02_optimize_silver/) | `scripts/02_optimize_silver.sh` | `02-write-optimal-geoparquet` |
 | **03 Build the data lake** | Registers silver in DuckLake: table names, snapshots, rollback | [`03_build_datalake/`](03_build_datalake/) | `scripts/03_build_datalake.sh` | `03-set-up-ducklake`, `03-refresh-a-table`, `03-time-travel` |
-| **04 Orchestration** | Runs the whole pipeline every night at 1 AM and makes failures visible | [`04_pipeline_orchestration/`](04_pipeline_orchestration/) | `scripts/04_pipeline_orchestration.sh` | `04-schedule-with-cron`, `04-stand-up-prefect`, `04-schedule-with-prefect`, `04-check-last-night` |
+| **04 Orchestration** | Runs the whole pipeline every night at 2 AM and makes failures visible | [`04_pipeline_orchestration/`](04_pipeline_orchestration/) | `scripts/04_pipeline_orchestration.sh` | `04-schedule-with-cron`, `04-stand-up-prefect`, `04-schedule-with-prefect`, `04-check-last-night` |
 | **05 Contracts and the gate** | Tests each silver table against its contract before the lake is refreshed | [`05_data_contracts_gates/`](05_data_contracts_gates/) | `checks.sh` | `05-write-a-contract`, `05-run-the-gate`, `05-wire-the-gate` |
 
 ## Repo layout
 
 ```
-spatial_pipeline_agent/
+natural_hazard_pipeline/
 ├── README.md                  ← this file
 ├── CLAUDE.md                  ← rules Claude Code loads in every session
 ├── rules/                     ← the rules CLAUDE.md imports
@@ -118,8 +118,9 @@ scripts/03_build_datalake.sh setup
 ./checks.sh
 ```
 
-NSI structures and land cover are large and change rarely, so they're
-not in the nightly run; download and build them by hand (see step 01).
+NSI structures, land cover and the HUC12 watersheds change rarely or not
+at all (and the WBD service often returns 504s), so they're not in the
+nightly run; download and build them by hand (see step 01).
 
 ## Two ways to work
 
@@ -162,7 +163,7 @@ The four numbered scripts print their usage when run with no arguments.
 
 ## The nightly run
 
-Prefect runs the pipeline at 1 AM New York time:
+Prefect runs the pipeline at 2 AM New York time:
 
 ```
 ingest ──▶ optimize ──▶ contract gate ──▶ refresh lake
@@ -180,9 +181,9 @@ Two terminals stay open, with the Mac plugged in:
 mamba activate mgis
 prefect server start
 
-# Terminal 2: the flow, waiting for 1 AM
+# Terminal 2: the flow, waiting for 2 AM
 mamba activate mgis
-cd ~/Desktop/Career/Python/spatial_pipeline_agent
+cd ~/Desktop/Career/Python/natural_hazard_pipeline
 python3 nightly_flow.py
 ```
 
@@ -194,24 +195,24 @@ scripts, configs or contracts take effect on the next run.
 
 ## The data
 
-The area of interest is a box over Harris County, set in
-`configs/_aoi.yaml` with the CRS settings (`silver_crs:
-EPSG:4326` for storage, `measure_crs: EPSG:5070` for areas and
-distances).
+The area of interest is a box computed from the TIGER boundaries of the
+counties listed in `configs/_aoi.yaml` (currently Rhode Island, state 44),
+set there with the CRS settings (`silver_crs: EPSG:4326` for storage,
+`measure_crs: EPSG:5070` for areas and distances).
 
 | Config | Source | In the lake |
 |---|---|---|
 | `01` | Overture Maps buildings | `silver_overture_buildings` |
 | `03` | FEMA flood hazard zones (NFHL) | `silver_fema_nfhl` |
 | `04` | Census tracts, 2020 | `silver_census_tracts` |
-| `05` | USFS wildfire risk, county scores (Excel, 8 metro counties) | no, a table with no silver layer; joins to config 06 |
-| `06` | TIGER counties (8 metro counties) | `silver_tiger_counties` |
+| `05` | USFS wildfire risk, county scores (Excel, the AOI counties) | no, a table with no silver layer; joins to config 06 |
+| `06` | TIGER counties (the AOI counties) | `silver_tiger_counties` |
 | `07`, `08` | Matt's raster examples | not run |
 | `09` | USGS stream gauge locations | `silver_usgs_gauge_locations` |
 | `10` | USGS gauge series catalog | no, a lookup for config 11 |
 | `11` | USGS daily gauge values, 2015 to now | `silver_usgs_gauge_daily` |
 | `12` | USACE National Structure Inventory | `silver_usace_nsi_structures` (by hand) |
-| `13` | USGS watersheds (WBD HUC12) | `silver_usgs_wbd_huc12` |
+| `13` | USGS watersheds (WBD HUC12) | `silver_usgs_wbd_huc12` (by hand) |
 | `14` | MRLC land cover (raster) | no (by hand) |
 
 ## How this was built
