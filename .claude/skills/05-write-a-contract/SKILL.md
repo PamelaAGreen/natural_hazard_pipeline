@@ -1,6 +1,6 @@
 ---
 name: 05-write-a-contract
-description: Write a data contract for one silver table as a plain YAML file - schema, CRS, geometry validity, extent bounds, freshness, row floor, and violation policy. Use when the user says "write a contract," "contract the parcels," or "add promises to [table]." Interviews the user for the judgment calls; never invents a promise. One table per task.
+description: Write a data contract for one silver table as a plain YAML file - schema, CRS, geometry validity, extent bounds, freshness, row floor, and violation policy. Use when the user says "write a contract," "contract the census tracts," or "add promises to [table]." Interviews the user for the judgment calls; never invents a promise. One table per task.
 ---
 
 # Write a Contract
@@ -38,13 +38,13 @@ coordinates: a declaration in exactly one place.
 # Contract for one table. Every line here is a promise the gate tests
 # nightly. If a promise stops being true on purpose, change it HERE.
 
-table: silver_hcad_parcels
+table: silver_census_tracts
 description: One human sentence on what this table promises downstream.
 
 schema:                 # from DESCRIBE, pared to the columns consumers rely on
   required_columns:
     - {name: geometry, type: GEOMETRY}
-    - {name: acct, type: VARCHAR}
+    - {name: GEOID, type: VARCHAR}
     - {name: bbox, type: STRUCT}
 
 geometry:
@@ -60,7 +60,7 @@ freshness:
   max_age_hours: 26     # nightly + slack; the promise that the pipeline ran
 
 volume:
-  min_rows: 1000000     # the "something upstream broke" floor
+  min_rows: 200         # the "something upstream broke" floor (about 80% of today's 250)
 
 on_violation: quarantine   # quarantine | halt — both stop the run;
                            # quarantine also saves offending rows to data/quarantine/
@@ -69,8 +69,8 @@ on_violation: quarantine   # quarantine | halt — both stop the run;
 Rules for the fill-in:
 - required_columns lists what downstream DEPENDS on, not every column.
   A contract over 40 columns nobody reads is a wish with extra steps.
-- extent.bbox is always `aoi`. Own-metro learners already changed
-  _aoi.yaml in week 1, so their contracts inherit it free.
+- extent.bbox is always `aoi`: the box comes from configs/_aoi.yaml,
+  so a contract inherits any change to the AOI for free.
 - Numbers the user gave in step 2 go in verbatim. If they said "I don't
   know," use the offered rule of thumb and mark it with a comment:
   `# starting guess — revisit after a week of green runs`.

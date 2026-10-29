@@ -7,7 +7,7 @@ description: Wrap the same pipeline in a Prefect flow - tasks with retries, a cr
 
 Same three primitives as cron — scheduler, compute, state — but now
 state has a face: a UI with run history, durations, and red/green
-states, plus retries when a government server hiccups at 1 AM. The
+states, plus retries when a government server hiccups at 2 AM. The
 flow wraps the SAME commands cron ran. If the pipeline logic changes
 while adding Prefect, something went wrong.
 
@@ -32,24 +32,27 @@ while adding Prefect, something went wrong.
 
 ```python
 from prefect import flow, task
+from prefect.schedules import Cron
 import subprocess, sys
 
-@task(retries=2, retry_delay_seconds=120)
+@task(retries=2, retry_delay_seconds=120, task_run_name="{step_name}")
 def run(step_name: str, cmd: str):
     print(f"--- {step_name} ---")
     subprocess.run(cmd, shell=True, check=True)   # check=True: loud failures
 
-@flow(log_prints=True)
-def nightly():
+@flow(name="nightly-ri", log_prints=True)
+def nightly_ri():
     run("ingest",       "./ingest.sh")
     run("optimize",     "./optimize.sh")
+    # 05-wire-the-gate adds ./checks.sh here, with retries=0
     run("refresh lake", "./refresh_lake.sh")
 
 if __name__ == "__main__":
     if "--once" in sys.argv:
-        nightly()                                  # manual test run
+        nightly_ri()                               # manual test run
     else:
-        nightly.serve(name="nightly", cron="0 1 * * *")
+        nightly_ri.serve(name="nightly-ri",
+                         schedule=Cron("0 2 * * *", timezone="America/New_York"))
 ```
 
 Rules for the fill-in:
@@ -60,11 +63,12 @@ Rules for the fill-in:
   a real failure won't, and should end red.
 - No try/except inside tasks. Prefect's red state IS the error handling.
 - The cron string: same schedule-math honesty as rung one; say what
-  1 AM means on this machine.
+  2 AM means on this machine, and always give the timezone (without it
+  Prefect uses UTC, so "0 2" would run at 10 PM New York time).
 
 ## What Prefect adds over cron (say it in the report)
 
-- Retries: the 1 AM HCAD hiccup no longer kills the night
+- Retries: a 504 from a government server at 2 AM no longer kills the night
 - State with a face: every run, every duration, red or green, at
   localhost:4200 — instead of ls-ing a logs directory
 - The trade: two processes must stay alive (server + serve). On a
@@ -74,7 +78,7 @@ Rules for the fill-in:
 ## Verify block
 
 - Terminal: the --once run completed with all three tasks green
-- UI: deployment "nightly" listed with the cron schedule; the run
+- UI: deployment "nightly-ri" listed with the cron schedule; the run
   visible in history
 - The kill test: stop the serve process, note that the UI shows it —
   state outliving the process is the point

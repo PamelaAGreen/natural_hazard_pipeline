@@ -34,7 +34,7 @@ SELECT count(*) AS null_geoms FROM read_parquet('data/silver/{table}.parquet')
 WHERE geometry IS NULL;
 
 -- 4. EXTENT (also the de facto CRS check: survey-feet coordinates land
---    nowhere near Houston in degrees, so a wrong CRS fails here loudly)
+--    nowhere near the AOI in degrees, so a wrong CRS fails here loudly)
 SELECT count(*) AS out_of_bounds FROM read_parquet('data/silver/{table}.parquet')
 WHERE ST_XMin(geometry) < {aoi.west  - tol} OR ST_XMax(geometry) > {aoi.east  + tol}
    OR ST_YMin(geometry) < {aoi.south - tol} OR ST_YMax(geometry) > {aoi.north + tol};

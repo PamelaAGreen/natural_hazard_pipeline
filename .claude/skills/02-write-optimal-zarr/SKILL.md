@@ -69,7 +69,8 @@ print("min/max:", float(ds[v].min()), float(ds[v].max()))
 
 Report: chunk shape matches the stated access pattern, zstd confirmed,
 consolidated open worked (it did if this ran), and min/max passes
-physical sanity (for Houston tmax: roughly 30-45°C summers; if you see
+physical sanity (tmax in °C within the band the config notes give for
+the AOI; if you see
 -9999, NODATA leaked — the run failed regardless of exit code).
 
 ## This skill never

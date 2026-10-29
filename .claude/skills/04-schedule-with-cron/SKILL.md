@@ -19,7 +19,7 @@ crontab. The orchestrator never becomes the work.
 2. Show the run script, wait for approval, save as `run_nightly.sh`,
    `chmod +x`.
 3. Show the crontab line with the schedule math written out (cron is
-   local time on your machine — say what 1 AM means here, and note
+   local time on your machine — say what 2 AM means here, and note
    servers usually run UTC). Wait for approval.
 4. Install it WITHOUT touching existing entries (template below).
 5. Verify: run the script once by hand, show the log it produced, then
@@ -63,7 +63,7 @@ earlier weeks into files — pasting, not rewriting.
 ## The crontab line (installs without clobbering)
 
 ```bash
-(crontab -l 2>/dev/null; echo "0 1 * * * /full/path/to/repo/run_nightly.sh") | crontab -
+(crontab -l 2>/dev/null; echo "0 2 * * * /full/path/to/repo/run_nightly.sh") | crontab -
 ```
 
 Always `crontab -l` first and show the user what's already there.

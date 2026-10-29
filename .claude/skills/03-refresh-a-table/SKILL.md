@@ -1,6 +1,6 @@
 ---
 name: 03-refresh-a-table
-description: Atomically reload one catalog table from its rebuilt silver file, creating a new snapshot. Use when the user says "refresh [table]," "reload the parcels," "new data landed, update the lake," or after a week 1 pipeline plus week 2 optimization has produced a newer silver file. One table per task.
+description: Atomically reload one catalog table from its rebuilt silver file, creating a new snapshot. Use when the user says "refresh [table]," "reload the census tracts," "new data landed, update the lake," or after a week 1 pipeline plus week 2 optimization has produced a newer silver file. One table per task.
 ---
 
 # Refresh a Table
@@ -50,7 +50,7 @@ SELECT count(*) AS rows_before FROM lake.{table_name} AT (VERSION => {previous_s
 ```
 
 Report: rows before, rows after, and the delta with one sentence of
-judgment. A parcels refresh that gains a few thousand rows is normal;
+judgment. A refresh that gains a few rows after a new release is normal;
 one that loses half its rows is a broken upstream file, and the right
 move is to NOT panic — the old snapshot is still there, and
 03-time-travel gets it back.

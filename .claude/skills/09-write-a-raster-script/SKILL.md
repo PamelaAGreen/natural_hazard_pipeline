@@ -58,7 +58,8 @@ or a class hierarchy. Boring is correct.
 1. Show the full script and wait for approval before saving.
 2. Give the run command (`python3 scripts/x.py --config configs/NN_x.yaml`)
    and the sanity band the user should check against — from the config
-   notes (e.g., Houston summer tmax lands between 30 and 45°C). If the
+   notes (e.g., a plausible summer tmax range in °C for the AOI's
+   climate, written in the config before the run). If the
    output fails the sanity band, the run failed, whatever the exit code said.
 
 ## What this skill never does

@@ -12,7 +12,9 @@ read-only: it reports; it never fixes.
 ## Steps
 
 1. Determine which scheduler is live (crontab entry, Prefect serve, or
-   both). Check both if unsure.
+   both). Here the live scheduler is Prefect: the `nightly-ri` flow,
+   scheduled for 2:00 AM America/New_York (`crontab -l` is empty; cron is
+   the fallback). Check both if unsure.
 2. Run the checks below for whichever applies.
 3. Report the verdict in one line first — "last night: GREEN" or
    "last night: FAILED at the optimize step" — then the evidence.
@@ -21,6 +23,9 @@ read-only: it reports; it never fixes.
    initiates; a morning check that mutates things isn't a check.
 
 ## Cron checks
+
+Only if the crontab has the `run_nightly.sh` line (rung one); otherwise
+skip them.
 
 ```bash
 ls -la logs/LAST_RUN_FAILED 2>/dev/null && echo "FAILED" || echo "no failure marker"
@@ -35,18 +40,43 @@ worse verdict than "run failed."
 
 ## Prefect checks
 
+The flow is `nightly-ri`, scheduled for 2:00 AM America/New_York. The
+server may also hold other projects' flows, so always filter by flow name:
+an unfiltered `prefect flow-run ls` can show someone else's green run.
+
 ```bash
-prefect flow-run ls --limit 5
+# Newest finished runs of this flow: name, state, start (UTC), seconds, id
+curl -s -X POST http://127.0.0.1:4200/api/flow_runs/filter -H 'Content-Type: application/json' \
+  -d '{"flows":{"name":{"any_":["nightly-ri"]}},"flow_runs":{"state":{"type":{"any_":["COMPLETED","FAILED","CRASHED","RUNNING"]}}},"sort":"START_TIME_DESC","limit":3}' \
+  | jq -r '.[] | [.name, .state_name, .start_time, (.total_run_time|floor|tostring + "s"), .id] | @tsv'
+
+# That run's tasks, in order (ingest, optimize, contract gate, refresh lake)
+curl -s -X POST http://127.0.0.1:4200/api/task_runs/filter -H 'Content-Type: application/json' \
+  -d '{"flow_runs":{"id":{"any_":["<flow run id>"]}},"sort":"EXPECTED_START_TIME_ASC"}' \
+  | jq -r '.[] | [.name, .state_name, (.total_run_time|floor|tostring + "s"), ("attempts=" + (.run_count|tostring))] | @tsv'
+
+# The next scheduled slot (nothing back = the serve process isn't running)
+curl -s -X POST http://127.0.0.1:4200/api/flow_runs/filter -H 'Content-Type: application/json' \
+  -d '{"flows":{"name":{"any_":["nightly-ri"]}},"flow_runs":{"state":{"type":{"any_":["SCHEDULED"]}}},"sort":"EXPECTED_START_TIME_ASC","limit":1}' \
+  | jq -r '.[0].expected_start_time'
 ```
 
-Or the UI at http://localhost:4200 — last runs, states, durations.
-Same silence rule: if the newest run is older than the schedule says
-it should be, the serve process or the machine was down. Say so.
+The expected slot is the most recent 2:00 AM America/New_York: today's if
+it is past 2:00 AM, otherwise yesterday's (06:00Z in daylight time, 07:00Z
+in winter; the clocks change on Nov 1). The newest finished run must have
+started at or after that slot. Older than that, no next slot, or the server
+unreachable is SILENT, even if the older run was green. A green run whose
+`ingest` shows `attempts=2` is still GREEN; mention the retry.
+
+Or the UI at http://localhost:4200, filtered to the `nightly-ri` flow.
 
 ## The three possible verdicts (always exactly one)
 
-- GREEN: ran on time, finished clean. One line, done.
-- FAILED: ran, went red at a named step. Evidence attached, no repairs.
+- GREEN: the 2:00 AM `nightly-ri` run started on time and all four tasks
+  Completed. One line, done.
+- FAILED: ran, went red at a named task (ingest, optimize, contract gate or
+  refresh lake). Evidence attached, no repairs. A red `contract gate` means
+  a promise was broken and the lake was not touched.
 - SILENT: didn't run at all. The scheduler or machine was down — often
   the most important verdict of the three, and the easiest to miss.
 
