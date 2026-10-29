@@ -1,7 +1,7 @@
 #!/bin/sh
 # run_nightly.sh — the whole pipeline, in order, loudly.
-# Schedule: cron runs in this machine's LOCAL time. "0 1 * * *" = 1:00 AM
-# local (TZ printed in the log header). A server running UTC would fire at 1:00 UTC.
+# Schedule: cron runs in this machine's LOCAL time. "0 2 * * *" = 2:00 AM
+# local (TZ printed in the log header). A server running UTC would fire at 2:00 UTC.
 # The contract gate (checks.sh) runs between optimize and refresh.
 set -e
 cd "$(dirname "$0")"

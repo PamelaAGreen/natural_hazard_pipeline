@@ -13,8 +13,8 @@ def run(step_name: str, cmd: str):
     if proc.wait() != 0:                           # loud failures
         raise subprocess.CalledProcessError(proc.returncode, cmd)
 
-@flow(log_prints=True)
-def nightly():
+@flow(name="nightly-ri", log_prints=True)
+def nightly_ri():
     run("ingest",       "./ingest.sh")
     run("optimize",     "./optimize.sh")
     # a broken promise is not a network hiccup: no retries
@@ -23,9 +23,9 @@ def nightly():
 
 if __name__ == "__main__":
     if "--once" in sys.argv:
-        nightly()                                  # manual test run
+        nightly_ri()                               # manual test run
     else:
-        # 1:00 AM local (America/New_York, this Mac's zone); without a
-        # timezone Prefect would run it at 1:00 UTC = 9 PM EDT / 8 PM EST
-        nightly.serve(name="nightly",
-                      schedule=Cron("0 1 * * *", timezone="America/New_York"))
+        # 2:00 AM local (America/New_York, this Mac's zone); without a
+        # timezone Prefect would run it at 2:00 UTC = 10 PM EDT / 9 PM EST
+        nightly_ri.serve(name="nightly-ri",
+                         schedule=Cron("0 2 * * *", timezone="America/New_York"))
