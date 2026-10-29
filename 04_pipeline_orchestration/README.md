@@ -38,7 +38,7 @@ Used by this step (elsewhere in the repo):
   `set -e`, a dated log in `logs/`, and a `logs/LAST_RUN_FAILED` marker
   on failure.
 - `nightly_flow.py` (repo root): rung two. A Prefect flow with one task
-  per step script, retries, and a 1 AM New York schedule.
+  per step script, retries, and a 2 AM New York schedule.
 - `scripts/04_pipeline_orchestration.sh`: the morning check and the cron
   helpers without the agent.
 - `.claude/skills/04-schedule-with-cron/`, `04-stand-up-prefect/`,
@@ -48,27 +48,31 @@ Used by this step (elsewhere in the repo):
 
 | Step | Layers or tables | Skipped when |
 |---|---|---|
-| `ingest.sh` | Every layer except NSI and land cover (large, change yearly; run by hand). Gauge daily values download only the last 90 days. | the new file is byte-identical to the old one |
+| `ingest.sh` | Every layer except NSI, HUC12 and land cover (large downloads that change yearly, or a source that no longer changes; run by hand). Gauge daily values download only the last 90 days. | the new file is byte-identical to the old one |
 | `optimize.sh` | Every silver layer except NSI | bronze isn't newer than silver |
+| `checks.sh` (the contract gate, step 05) | Every contract, between optimize and refresh | never skipped; a broken promise stops the run before the lake is touched |
 | `refresh_lake.sh` | Every lake table except NSI, then snapshot expiry | the silver file's checksum hasn't changed |
 
-On a night with no new data, every step skips its work: about 5 minutes
-of downloads and no new lake snapshots. The gauge daily values are the
+On a night with no new data, every step skips its work: in the test run a
+clean ingest pass took 2 min 45 s and the other steps about 11 s
+together. Once a table's checksum is recorded, an unchanged table adds no
+snapshot (the test run refreshed five tables once to start their
+records). The gauge daily values are the
 exception: they gain a day each night, so that table is rebuilt and
 refreshed nightly.
 
 ## Decisions
 
-**Prefect is the live scheduler; cron is the fallback.** Both are set for
-1 AM, and running both would download the same files twice and compete
-for the lake's single write lock. The cron line was removed when Prefect
-took over. `run_nightly.sh` stays in the repo, and
+**Prefect is the live scheduler; cron is the fallback.** Both would run at
+2 AM, and running both would download the same files twice and compete
+for the lake's single write lock. No cron line is installed here
+(`crontab -l` is empty). `run_nightly.sh` stays in the repo, and
 `scripts/04_pipeline_orchestration.sh cron-install` puts it back if
 needed.
 
-**The schedule is 1 AM New York time, stated explicitly.** Cron uses the
+**The schedule is 2 AM New York time, stated explicitly.** Cron uses the
 Mac's local time. Prefect uses UTC unless a timezone is given, which
-would have run the flow at 9 PM; the flow's schedule names
+would have run the flow at 10 PM; the flow's schedule names
 `America/New_York`.
 
 **cron gets the `mgis` tools on its PATH.** cron doesn't activate the
@@ -78,14 +82,14 @@ environment prefixes into files, because this file exists to run
 outside a terminal.
 
 **Retries are on the Prefect tasks** (2 retries, 2 minutes apart). They
-rescued a real run: FEMA dropped the connection and USGS returned a 504,
-and the run still finished green. They don't help when a download fails
-halfway, because the ingest script keeps partial temp files for
-debugging and refuses to start until they're cleared; that run ends red,
-which is intended.
+rescued the test run: the HUC12 service returned a 504, Prefect waited
+2 minutes and re-ran the whole ingest, and the run finished green. A
+failed ingest leaves its temp files in `data/_tmp/failed/` and the next
+attempt starts clean. A run that fails every attempt ends red, which is
+intended.
 
 **Tasks are named after their step** (`ingest`, `optimize`,
-`refresh lake`), so the run page shows which step failed.
+`contract gate`, `refresh lake`), so the run page shows which step failed.
 
 ## Running it
 
@@ -96,14 +100,16 @@ Two terminals stay open, with the Mac plugged in and the lid open:
 mamba activate mgis
 prefect server start
 
-# Terminal 2: the flow, waiting for 1 AM
+# Terminal 2: the flow, waiting for 2 AM
 mamba activate mgis
-cd ~/Desktop/Career/Python/spatial_pipeline_agent
+cd ~/Desktop/Career/Python/natural_hazard_pipeline
 python3 nightly_flow.py
 ```
 
 The dashboard is at http://localhost:4200. If either terminal is closed,
-or the Mac is asleep at 1 AM, the run doesn't happen.
+or the Mac is asleep at 2 AM, the run doesn't happen. If the server also
+shows flows from other projects, list this one's runs with
+`prefect flow-run ls --flow-name nightly-ri`.
 
 Each morning, check the result with `/04-check-last-night`, or without
 the agent:
@@ -120,19 +126,28 @@ scripts/04_pipeline_orchestration.sh check
 - **Stay awake on power:** System Settings → Battery → Options →
   "Prevent automatic sleeping on power adapter when the display is off."
   Optionally, wake the Mac before the run:
-  `sudo pmset repeat wakeorpoweron MTWRFSU 00:55:00`.
+  `sudo pmset repeat wakeorpoweron MTWRFSU 01:55:00`.
 - **The "would like to administer your computer" pop-up** appears when an
   app changes the crontab. Click Allow.
 
 ## Results
 
+**Rhode Island build, 2026-10-29**
+
+| Run | Scheduler | Result |
+|---|---|---|
+| `--once` test | Prefect | green, 9 min 9 s: `ingest` 8 min 56 s including one retry (a 504 from the HUC12 service ended the first attempt after 4 min 11 s; the second took 2 min 45 s); `optimize` under 1 s; `contract gate` 5 s; `refresh lake` 5.5 s, five tables refreshed (snapshots 11–15) |
+| 2 AM, first scheduled run | Prefect | the night of Oct 29 → 30; not recorded yet |
+
+**From the Harris County run (the course example):**
+
 | Run | Scheduler | Result |
 |---|---|---|
 | Manual test | cron (`run_nightly.sh`) | green, 6.5 min; first-time catch-up refreshes |
-| Dead HCAD URL | cron | red: log ends `FAILED`, `LAST_RUN_FAILED` present, exit code 1, bronze untouched |
+| Dead download URL | cron | red: log ends `FAILED`, `LAST_RUN_FAILED` present, exit code 1, bronze untouched |
 | Manual green | cron | green; every step skipped; marker cleared |
 | `--once` test | Prefect | green, about 17 min; FEMA and USGS errors rescued by retries |
-| Dead HCAD URL | Prefect | red after 3 attempts; the run page shows the failed `ingest` task |
+| Dead download URL | Prefect | red after 3 attempts; the run page shows the failed `ingest` task |
 | Restored | Prefect | green, 6 min |
 | Oct 24, 1 AM | Prefect (scheduled) | green, 4 min 40 s; 8 of 9 layers unchanged |
 
@@ -146,7 +161,7 @@ marker file; under Prefect, a red run was waiting on the dashboard.
   rung two.
 - **A manual run doesn't test cron's environment.** It uses your
   terminal's PATH and permissions. Test with a cron-like environment, or a
-  one-minute cron line, before trusting 1 AM.
+  one-minute cron line, before trusting 2 AM.
 - **macOS blocks cron from `~/Desktop`** until cron has Full Disk Access;
   without it, the run fails silently with "Operation not permitted."
 - **Prefect schedules default to UTC.** Always give a timezone.
@@ -156,7 +171,8 @@ marker file; under Prefect, a red run was waiting on the dashboard.
   substituted `$0` in the skill's template with its first argument; the
   cron skill now uses `${0}`.
 - **Skipping unchanged work keeps nightly runs cheap.** Without it, the
-  lake would have grown by about 550 MB a night with no new data.
+  lake would have grown by up to the size of the whole lake (249.4 MB of
+  current tables here) a night with no new data.
 - **The server holds the state; `serve` is just compute.** Stopping
   `serve` turns the deployment Not Ready, but the run history stays.
 

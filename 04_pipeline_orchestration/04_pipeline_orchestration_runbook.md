@@ -39,9 +39,9 @@ Create three step scripts in the repo root, each with #!/bin/sh and
 set -e, made executable:
 
 - ingest.sh: calls scripts/01_ingest_bronze.sh for each layer to run
-  nightly. Include every layer except usace_nsi_structures and
-  mrlc_land_cover (large downloads that change yearly); list those two
-  in a comment as "run by hand".
+  nightly. Include every layer except usace_nsi_structures,
+  mrlc_land_cover and usgs_wbd_huc12 (large downloads that change yearly,
+  or a source that no longer changes); list those as "run by hand".
 - optimize.sh: one call to scripts/02_optimize_silver.sh per silver
   layer, with --force --if-changed.
 - refresh_lake.sh: one call to scripts/03_build_datalake.sh refresh per
@@ -61,7 +61,7 @@ the guard before a lake swap) lives in the numbered scripts.
 ```
 /04-schedule-with-cron
 
-Nightly at 1 AM local. All three steps in order (ingest.sh,
+Nightly at 2 AM local. All three steps in order (ingest.sh,
 optimize.sh, refresh_lake.sh).
 
 Mac-specific things to handle:
@@ -89,8 +89,8 @@ Allow; it's the crontab change.
 ## Prompt 3 — Break rung one
 
 ```
-Point the parcels URL in its config at a dead address, run
-./run_nightly.sh by hand, and show me exactly what a cron failure
+Point the TIGER counties URL in configs/06_tiger_counties.yaml at a dead
+address, run ./run_nightly.sh by hand, and show me exactly what a cron failure
 looks like: the log tail, the marker file, the exit code. Then put
 the config back.
 ```
@@ -130,11 +130,11 @@ shows an empty dashboard, which is the correct end state.
 /04-schedule-with-prefect
 
 Wrap the same three scripts (ingest.sh, optimize.sh, refresh_lake.sh).
-Nightly at 1 AM, retries per the skill.
+Nightly at 2 AM, retries per the skill.
 
-The cron line from rung one also runs the pipeline at 1 AM, and both
+The cron line from rung one also runs the pipeline at 2 AM, and both
 would compete for the same files and the lake's write lock. Once the
---once test run is green and the flow is serving, remove the 1 AM line
+--once test run is green and the flow is serving, remove the 2 AM line
 from my crontab (show me crontab -l before and after). Keep
 run_nightly.sh in the repo as the rung-one version.
 ```
@@ -146,7 +146,7 @@ run_nightly.sh in the repo as the rung-one version.
 
 ```bash
 mamba activate mgis
-cd ~/Desktop/Career/Python/spatial_pipeline_agent
+cd ~/Desktop/Career/Python/natural_hazard_pipeline
 python3 nightly_flow.py
 ```
 
@@ -163,10 +163,10 @@ but the run history stays. Then restart `python3 nightly_flow.py`.
 ## Prompt 6 — Break rung two
 
 ```
-Point the HCAD parcels URL in configs/02_hcad_parcels.yaml at a dead
+Point the TIGER counties URL in configs/06_tiger_counties.yaml at a dead
 address, then trigger the deployment once from the command line
-(prefect deployment run 'nightly/nightly'), so it runs through the
-serve process like the 1 AM run will.
+(prefect deployment run 'nightly-ri/nightly-ri'), so it runs through the
+serve process like the 2 AM run will.
 
 Walk me through what Prefect shows: the retries, the red state, which
 task failed, and the error. Then restore the config (confirm git diff
@@ -193,7 +193,7 @@ Close the agent. Blank terminal: wrap three commands in a run script
 with `set -e` and a dated log, install a crontab line without clobbering
 the existing crontab, break one step, and show the failure is visible.
 
-### My solution
+### My solution (from the Harris County run, the course example)
 
 Harmless practice commands (listing and counting files) in
 `cold_test/cron_practice/`, so the real pipeline isn't touched. Keep the
@@ -322,9 +322,9 @@ cron line:
 scripts/04_pipeline_orchestration.sh check          # GREEN / FAILED / SILENT, then the evidence
 scripts/04_pipeline_orchestration.sh run            # run ./run_nightly.sh once now
 scripts/04_pipeline_orchestration.sh cron-status    # show the crontab
-scripts/04_pipeline_orchestration.sh cron-install   # add the 1 AM line, keeping other lines
+scripts/04_pipeline_orchestration.sh cron-install   # add the 2 AM line, keeping other lines
 scripts/04_pipeline_orchestration.sh cron-remove    # remove only that line
 ```
 
 Don't install the cron line while the Prefect flow is serving; both
-would run at 1 AM.
+would run at 2 AM.
