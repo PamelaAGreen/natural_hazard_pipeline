@@ -23,7 +23,7 @@
 #
 #   scripts/04_pipeline_orchestration.sh cron-install ["<schedule>"]
 #       Add the run_nightly.sh line to the crontab, keeping every other
-#       line. Default schedule: "0 1 * * *" (1:00 AM local). Does nothing
+#       line. Default schedule: "0 2 * * *" (2:00 AM local). Does nothing
 #       if the line is already there.
 #
 #   scripts/04_pipeline_orchestration.sh cron-remove
@@ -116,7 +116,7 @@ case "$COMMAND" in
     ;;
 
   cron-install)
-    SCHEDULE="${2:-0 1 * * *}"
+    SCHEDULE="${2:-0 2 * * *}"
     if crontab -l 2>/dev/null | grep -qF "$CRON_LINE_PATH"; then
       echo "Already installed:"
       crontab -l | grep -F "$CRON_LINE_PATH"
