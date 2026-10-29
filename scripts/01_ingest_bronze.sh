@@ -636,12 +636,24 @@ land_mrlc() {
     "/vsizip/${zip}/${member}" "$tmp"
 
   # Run checklist; PAM off so gdalinfo writes no .aux.xml
-  local info covers nodata ct rat size
+  local info covers nodata ct rat size native llx lly urx ury
   info=$(gdalinfo --config GDAL_PAM_ENABLED NO -json "$tmp") \
     || die "$tmp does not open with gdalinfo; bronze file and ZIP kept"
+  # Coverage is tested in the raster's own CRS: the AOI boundary (1001 points
+  # per edge), projected there, must lie inside the raster's bounds. gdalinfo's
+  # wgs84Extent joins the raster's corners with straight lon/lat lines, which
+  # cut inside a tilted raster, so it can't be used for this.
+  native=$(cfg_require "$cfg" crs native)
+  read -r llx lly urx ury < <(jq -r '.cornerCoordinates | "\(.lowerLeft[0]) \(.lowerLeft[1]) \(.upperRight[0]) \(.upperRight[1])"' <<<"$info")
   covers=$(duckdb -noheader -list -c "LOAD spatial;
-    SELECT ST_Covers(ST_GeomFromGeoJSON('$(jq -c .wgs84Extent <<<"$info")'),
-                     ST_MakeEnvelope(${WEST}, ${SOUTH}, ${EAST}, ${NORTH}));")
+    WITH edge(lon, lat) AS (
+      SELECT ${WEST} + i * (${EAST} - ${WEST}) / 1000.0, ${SOUTH} FROM range(0, 1001) t(i)
+      UNION ALL SELECT ${WEST} + i * (${EAST} - ${WEST}) / 1000.0, ${NORTH} FROM range(0, 1001) t(i)
+      UNION ALL SELECT ${WEST}, ${SOUTH} + i * (${NORTH} - ${SOUTH}) / 1000.0 FROM range(0, 1001) t(i)
+      UNION ALL SELECT ${EAST}, ${SOUTH} + i * (${NORTH} - ${SOUTH}) / 1000.0 FROM range(0, 1001) t(i)),
+    p AS (SELECT ST_Transform(ST_Point(lon, lat), '${aoi_crs}', '${native}', always_xy := true) AS g FROM edge)
+    SELECT min(ST_X(g)) >= ${llx} AND max(ST_X(g)) <= ${urx}
+       AND min(ST_Y(g)) >= ${lly} AND max(ST_Y(g)) <= ${ury} FROM p;")
   nodata=$(jq -r '.bands[0].noDataValue // "none"' <<<"$info")
   ct=$(jq -r '.bands[0].colorTable.count // 0' <<<"$info")
   rat=$(jq -r '(.bands[0].rat // .rat // {row: []}).row | length' <<<"$info")

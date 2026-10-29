@@ -53,9 +53,11 @@ notes: >
   is requester-pays and needs AWS credentials, so it isn't used here.
   01-run-a-pipeline has no gdal_translate template; the run command is
   built from this config by hand.
-  Run checklist (all must pass before deleting the ZIP): (1) output
-  extent, converted back to lon/lat, covers the _aoi.yaml bbox, which
-  proves the -projwin_srs axis order is right; (2) the class legend
+  Run checklist (all must pass before deleting the ZIP): (1) the
+  _aoi.yaml bbox boundary, projected into the raster's CRS, lies inside
+  the raster's bounds (not tested as a lon/lat outline, whose straight
+  edges cut inside a tilted raster), which proves the -projwin_srs axis
+  order is right; (2) the class legend
   (16-class RAT) is present, either embedded in the .tif or in a
   .tif.aux.xml sidecar; (3) nodata is 250; (4) the color table is present.
   First run 2026-10-17 (year 2025): 3396 x 2536 pixels at 30 m, 2,429,098
