@@ -10,6 +10,8 @@ source:
   #   where=1=1&geometry=W,S,E,N&geometryType=esriGeometryEnvelope&inSR=4326
   #   &spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=*&f=json
   # f=json (Esri JSON), not f=geojson. Envelope goes in the URL, not -spat.
+  page_size: 25            # features per request; one 76-feature response timed out once (HTTP 504)
+  order_by: objectid ASC   # stable paging order (the layer's OID field)
 
 filter:
   bbox: aoi          # reads configs/_aoi.yaml; passed to the service as the envelope W,S,E,N
@@ -39,9 +41,12 @@ notes: >
   areasqkm/areaacres for area, or
   recompute in silver; don't trust shape_Length either.
   Probe (2026-10-17, full AOI): 83 features, one HTTP request, no paging.
-  maxRecordCount is 2000 and the layer supports pagination. GDAL pages
-  automatically if the result exceeds that, but its docs advise adding
-  &orderByFields=objectid+ASC for reliable paging. Not needed at this size.
+  maxRecordCount is 2000 and the layer supports pagination. The query is
+  paged: source.page_size features per request, ordered by source.order_by,
+  and GDAL follows the service's exceededTransferLimit flag
+  (FEATURE_SERVER_PAGING). One request for all 76 features timed out once
+  with HTTP 504 (a retry passed). The run compares the landed row count with
+  the service's returnCountOnly count and fails if they differ.
   (First-run row count and size to be recorded after the Rhode Island run.)
   Silver (2026-10-18): geometry_bbox renamed to bbox in
   silver_usgs_wbd_huc12 (settled 4326 rule); values kept as ogr2ogr's

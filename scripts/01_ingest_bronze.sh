@@ -604,14 +604,23 @@ land_nsi() {
 
 # 13: ArcGIS REST query, AOI as an envelope in the URL, read as ESRIJSON
 land_esrijson() {
-  local layer="$1" cfg="$2" url query out tmp
+  local layer="$1" cfg="$2" url query out tmp page_size order_by expected got
   url=$(cfg_require "$cfg" source url)
+  page_size=$(cfg_require "$cfg" source page_size)
+  [[ "$page_size" =~ ^[1-9][0-9]*$ ]] || die "$cfg: source.page_size '$page_size' is not a positive integer"
+  order_by=$(cfg_require "$cfg" source order_by)
   require_aoi_bbox "$cfg"
   out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
-  query="where=1=1&geometry=${WEST},${SOUTH},${EAST},${NORTH}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=*&f=json"
+  query="where=1=1&geometry=${WEST},${SOUTH},${EAST},${NORTH}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects"
+  # How many features the service says match, to prove paging got them all
+  expected=$("${CURL[@]}" "${url}?${query}&returnCountOnly=true&f=json" | jq -r '.count')
+  [[ "$expected" =~ ^[0-9]+$ ]] || die "the service gave no count for the AOI envelope (got '$expected')"
   claim_temp "$tmp"
-  ogr2ogr -f Parquet "$tmp" "ESRIJSON:${url}?${query}" \
-    -lco COMPRESSION=ZSTD
+  ogr2ogr -f Parquet "$tmp" "ESRIJSON:${url}?${query}&outSR=4326&outFields=*&orderByFields=${order_by// /+}&resultRecordCount=${page_size}&f=json" \
+    --config GDAL_HTTP_MAX_RETRY 3 --config GDAL_HTTP_RETRY_DELAY 10 \
+    -oo FEATURE_SERVER_PAGING=YES -lco COMPRESSION=ZSTD
+  got=$(count_rows "$tmp")
+  [[ "$got" == "$expected" ]] || die "landed $got rows but the service reports $expected; bronze file left untouched"
   finish_vector "$layer" "$cfg" "$tmp" "$out"
 }
 
