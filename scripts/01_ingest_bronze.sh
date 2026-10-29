@@ -16,7 +16,7 @@
 #       Land every layer in config order. Stops at the first failure.
 #
 #   scripts/01_ingest_bronze.sh <layer>
-#       Land one layer, e.g. hcad_parcels. <layer> is the config's name.
+#       Land one layer, e.g. census_tracts. <layer> is the config's name.
 #
 #   scripts/01_ingest_bronze.sh latest
 #       List the Overture releases still on S3, the newest one, and the
@@ -309,22 +309,6 @@ land_duckdb_s3() {
         AND bbox.ymin > ${SOUTH} AND bbox.ymax < ${NORTH}
     ) TO '${tmp}' (FORMAT parquet, COMPRESSION zstd);"
   finish_vector "$layer" "$cfg" "$tmp" "$out"
-}
-
-# 02: ZIP downloaded first (HCAD mishandles range requests), File
-# Geodatabase inside at source.gdb_path
-land_hcad() {
-  local layer="$1" cfg="$2" url gdb src_layer zip out tmp
-  url=$(cfg_require "$cfg" source url)
-  gdb=$(cfg_require "$cfg" source gdb_path)
-  src_layer=$(cfg_require "$cfg" source layer)
-  out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
-  zip="${TMP_DIR}/$(basename "$url")"
-  claim_temp "$tmp"
-  download "$url" "$zip"
-  ogr2ogr -f Parquet "$tmp" "/vsizip/${zip}/${gdb}" "$src_layer" \
-    -lco COMPRESSION=ZSTD
-  finish_vector "$layer" "$cfg" "$tmp" "$out" "$zip"
 }
 
 # 03: one county ZIP per county_fips in _aoi.yaml; source.url holds {fips}.
@@ -680,7 +664,6 @@ land_mrlc() {
 method_for() {
   case "$1" in
     overture_buildings)    echo "land_duckdb_s3|duckdb read_parquet over S3, AOI bbox filter" ;;
-    hcad_parcels)          echo "land_hcad|curl ZIP to data/_tmp, ogr2ogr from the .gdb" ;;
     fema_nfhl)             echo "land_fema|curl one ZIP per county, ogr2ogr each .shp, DuckDB UNION ALL" ;;
     census_tracts)         echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;
     usfs_wildfire)         echo "land_xlsx|curl xlsx to data/_tmp, duckdb read_xlsx" ;;

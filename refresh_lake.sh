@@ -10,7 +10,6 @@ set -e
 cd "$(dirname "$0")"
 
 scripts/03_build_datalake.sh refresh silver_overture_buildings
-scripts/03_build_datalake.sh refresh silver_hcad_parcels
 scripts/03_build_datalake.sh refresh silver_fema_nfhl
 scripts/03_build_datalake.sh refresh silver_census_tracts
 scripts/03_build_datalake.sh refresh silver_tiger_counties

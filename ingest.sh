@@ -11,7 +11,6 @@ set -e
 cd "$(dirname "$0")"
 
 scripts/01_ingest_bronze.sh overture_buildings
-scripts/01_ingest_bronze.sh hcad_parcels
 scripts/01_ingest_bronze.sh fema_nfhl
 scripts/01_ingest_bronze.sh census_tracts
 scripts/01_ingest_bronze.sh usfs_wildfire

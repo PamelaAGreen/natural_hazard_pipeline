@@ -202,7 +202,6 @@ distances).
 | Config | Source | In the lake |
 |---|---|---|
 | `01` | Overture Maps buildings | `silver_overture_buildings` |
-| `02` | HCAD parcels | `silver_hcad_parcels` |
 | `03` | FEMA flood hazard zones (NFHL) | `silver_fema_nfhl` |
 | `04` | Census tracts, 2020 | `silver_census_tracts` |
 | `05` | USFS wildfire risk, county scores (Excel, 8 metro counties) | no, a table with no silver layer; joins to config 06 |

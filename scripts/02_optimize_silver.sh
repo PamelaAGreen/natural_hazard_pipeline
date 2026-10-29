@@ -53,7 +53,7 @@
 # Examples:
 #   scripts/02_optimize_silver.sh fema_nfhl
 #   scripts/02_optimize_silver.sh usace_nsi_structures cold_test
-#   scripts/02_optimize_silver.sh --force --if-changed hcad_parcels
+#   scripts/02_optimize_silver.sh --force --if-changed census_tracts
 #
 # <layer> is the bronze name without the prefix and extension:
 #   data/bronze/bronze_fema_nfhl.parquet  ->  fema_nfhl
@@ -62,7 +62,7 @@
 # Differences from the skill:
 #   - The source CRS comes from the file's own metadata, not from the
 #     source config. Check it against crs.native in configs/ if unsure.
-#   - A geometry column with another name (e.g. HCAD's Shape) is renamed
+#   - A geometry column with another name (e.g. Shape) is renamed
 #     to geometry in the output.
 #
 # Source of truth: the card holds the numbers and SKILL.md holds the

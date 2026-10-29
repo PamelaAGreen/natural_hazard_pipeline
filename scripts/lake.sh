@@ -16,7 +16,7 @@
 #     ST_Transform(geometry, getvariable('silver_crs'), getvariable('measure_crs'), always_xy := true)
 #
 # Example, once the session opens:
-#   SELECT count(*) FROM lake.silver_hcad_parcels;
+#   SELECT count(*) FROM lake.silver_census_tracts;
 #
 # To quit: type .quit (or press Ctrl+D).
 
