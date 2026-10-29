@@ -1,19 +1,26 @@
 # The area of interest. Defined here and NOWHERE else.
-# Harris County, Texas. EPSG:4326. (west, south, east, north)
+# Rhode Island (state 44), all five counties. EPSG:4326. (west, south, east, north)
 
-name: harris_county
+name: rhode_island
+state_fips: "44"
+county_fips: ["44001", "44003", "44005", "44007", "44009"]
 crs: EPSG:4326
-west: -95.96
-south: 29.49
-east: -94.91
-north: 30.17
+
+# Bounding box computed once from the TIGER 2020 county boundaries
+# (tl_2020_us_county.zip, GEOIDs 44001, 44003, 44005, 44007, 44009):
+# the combined extent, rounded outward to 0.01 degrees. The source is NAD83
+# (EPSG:4269), treated as EPSG:4326 at this precision. Not typed by hand.
+west: -71.91
+south: 41.09
+east: -71.08
+north: 42.02
 silver_crs: EPSG:4326    # stored CRS for every silver file and lake table
 measure_crs: EPSG:5070   # equal-area CRS for area and distance calculations
 
 # Padded box for coarse rasters (~5km grids) so edge pixels are covered.
-# pad = 0.1 degrees on every side.
+# pad = 0.1 degrees on every side of the box above.
 padded:
-  west: -96.06
-  south: 29.39
-  east: -94.81
-  north: 30.27
+  west: -72.01
+  south: 40.99
+  east: -70.98
+  north: 42.12
