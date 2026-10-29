@@ -45,10 +45,10 @@ server may also hold other projects' flows, so always filter by flow name:
 an unfiltered `prefect flow-run ls` can show someone else's green run.
 
 ```bash
-# Newest finished runs of this flow: name, state, start (UTC), seconds, id
+# Newest finished runs of this flow: name, state, expected start, start (UTC), seconds, id
 curl -s -X POST http://127.0.0.1:4200/api/flow_runs/filter -H 'Content-Type: application/json' \
-  -d '{"flows":{"name":{"any_":["nightly-ri"]}},"flow_runs":{"state":{"type":{"any_":["COMPLETED","FAILED","CRASHED","RUNNING"]}}},"sort":"START_TIME_DESC","limit":3}' \
-  | jq -r '.[] | [.name, .state_name, .start_time, (.total_run_time|floor|tostring + "s"), .id] | @tsv'
+  -d '{"flows":{"name":{"any_":["nightly-ri"]}},"flow_runs":{"state":{"type":{"any_":["COMPLETED","FAILED","CRASHED","RUNNING"]}}},"sort":"START_TIME_DESC","limit":5}' \
+  | jq -r '.[] | [.name, .state_name, .expected_start_time, .start_time, (.total_run_time|floor|tostring + "s"), .id] | @tsv'
 
 # That run's tasks, in order (ingest, optimize, contract gate, refresh lake)
 curl -s -X POST http://127.0.0.1:4200/api/task_runs/filter -H 'Content-Type: application/json' \
@@ -63,10 +63,13 @@ curl -s -X POST http://127.0.0.1:4200/api/flow_runs/filter -H 'Content-Type: app
 
 The expected slot is the most recent 2:00 AM America/New_York: today's if
 it is past 2:00 AM, otherwise yesterday's (06:00Z in daylight time, 07:00Z
-in winter; the clocks change on Nov 1). The newest finished run must have
-started at or after that slot. Older than that, no next slot, or the server
-unreachable is SILENT, even if the older run was green. A green run whose
-`ingest` shows `attempts=2` is still GREEN; mention the retry.
+in winter; the clocks change on Nov 1). The run that counts is the
+scheduled one for that slot: its expected start time equals the slot. A run
+started by hand has an expected start of when it was started, so it does
+not count as last night's run. No such run, no next slot, or the server
+unreachable is SILENT, even if a manual run was green.
+`scripts/04_pipeline_orchestration.sh check` applies the same rule. A green
+run whose `ingest` shows `attempts=2` is still GREEN; mention the retry.
 
 Or the UI at http://localhost:4200, filtered to the `nightly-ri` flow.
 
