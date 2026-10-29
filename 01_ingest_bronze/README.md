@@ -2,9 +2,8 @@
 
 Land every source raw, with the simplest tool that works for each one,
 described by one small YAML config per pipeline. Builds on the no-fuss
-ingest kit from Matt Forrest's SpatialLab, extended with five sources of
-my own for a flood-risk analysis. Matt's original kit is kept locally
-for reference and is not in this repo.
+ingest kit from [Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/),
+extended with five sources of my own for natural hazard analysis.
 
 ## The idea
 

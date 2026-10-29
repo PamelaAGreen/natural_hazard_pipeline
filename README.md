@@ -1,8 +1,9 @@
 # spatial_pipeline_agent
 
-A spatial data pipeline for flood-risk analysis in the Houston area
-(Harris County, Texas). It downloads public data every night, turns it
-into analysis-ready GeoParquet, catalogs it in a versioned data lake, and
+A spatial data pipeline for natural hazard analysis in a user-defined area
+of interest: any US state or set of counties, set in `configs/_aoi.yaml`.
+The first area is Rhode Island. It downloads public data every night, turns
+it into analysis-ready GeoParquet, catalogs it in a versioned data lake, and
 refuses to update the lake when the data breaks its promises.
 
 The pipeline is built two ways side by side:
@@ -15,9 +16,8 @@ The pipeline is built two ways side by side:
 Use whichever suits you. Both read the same configs and write the same
 files.
 
-Built while working through Matt Forrest's SpatialLab (Modern GIS).
-Matt's original kit is kept on my machine only, not in this repo; the
-versions here are adapted to this project.
+Built while working through [Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/).
+Matt's original kit is not in this repo; the versions here are adapted to this project.
 
 ## Status
 
@@ -85,7 +85,7 @@ spatial_pipeline_agent/
 └── .env.example               ← the API keys the pipeline needs, without values
 ```
 
-Not in git: `data/`, `logs/`, `cold_test/`, `reference/`, `.env`.
+Not in git: `data/`, `logs/`, `cold_test/`, `.env`.
 
 ## Setup (once)
 
@@ -214,8 +214,14 @@ distances).
 | `13` | USGS watersheds (WBD HUC12) | `silver_usgs_wbd_huc12` |
 | `14` | MRLC land cover (raster) | no (by hand) |
 
+## How this was built
+
+This project was built with Claude Code. Working from the prompts, rules and
+skills in this repo, the agent wrote most of the shell scripts, configs and
+docs; I directed the work and reviewed and approved each change.
+
 ## Credits
 
-The course structure, skills and the original scripts come from Matt
-Forrest's SpatialLab (his original kit is kept locally, not in this repo).
+The course structure, skills and the original scripts come from
+[Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/).
 The data comes from the public sources listed above.

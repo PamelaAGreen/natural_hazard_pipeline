@@ -3,8 +3,8 @@
 Run the whole pipeline (bronze → silver → lake) every night without
 anyone touching it, and make failures visible. Two "rungs" of
 orchestration run the same three step scripts: cron first, then Prefect.
-Builds on the orchestration kit from Matt Forrest's SpatialLab; Matt's
-original kit is kept locally for reference and is not in this repo.
+Builds on the orchestration kit from
+[Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/).
 
 ## The three primitives
 
