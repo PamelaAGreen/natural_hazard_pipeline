@@ -23,7 +23,7 @@ freshness:
   max_age_hours: 9600   # 400 days; # starting guess — revisit once the bronze log shows real update cadence
 
 volume:
-  min_rows: 142         # today's count is 158
+  min_rows: 427         # about 90% of today's count, 475
 
 on_violation: quarantine   # quarantine | halt — both stop the run;
                            # quarantine also saves offending rows to data/quarantine/

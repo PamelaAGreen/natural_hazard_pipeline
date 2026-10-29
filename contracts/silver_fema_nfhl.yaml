@@ -2,7 +2,7 @@
 # nightly. If a promise stops being true on purpose, change it HERE.
 
 table: silver_fema_nfhl
-description: FEMA flood hazard areas for Harris County in EPSG:4326 as valid, non-null multipolygons inside the AOI, with a bbox for fast windowed queries.
+description: FEMA flood hazard areas for the AOI counties in EPSG:4326 as valid, non-null multipolygons inside the AOI, with a bbox for fast windowed queries.
 
 schema:                 # from DESCRIBE; only what downstream depends on
   required_columns:
@@ -21,10 +21,10 @@ extent:
   tolerance_deg: 0.05   # a little slack for edge geometries
 
 freshness:
-  max_age_hours: 4320   # 180 days; # starting guess — revisit once the bronze log shows FEMA's real update cadence
+  max_age_hours: 9600   # 400 days; silver is rebuilt only when bronze changes, so this is its age since the last rebuild; # starting guess — revisit once the bronze log shows how often any AOI county's NFHL changes
 
 volume:
-  min_rows: 9725        # today's count is 10,806
+  min_rows: 7511        # about 90% of today's count, 8,346
 
 on_violation: quarantine   # quarantine | halt — both stop the run;
                            # quarantine also saves offending rows to data/quarantine/

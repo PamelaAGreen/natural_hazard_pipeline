@@ -2,7 +2,7 @@
 # nightly. If a promise stops being true on purpose, change it HERE.
 
 table: silver_census_tracts
-description: 2020 census tracts for Harris County in EPSG:4326 as valid, non-null multipolygons inside the AOI, with a bbox for fast windowed queries.
+description: 2020 census tracts for the AOI counties in EPSG:4326 as valid, non-null multipolygons inside the AOI, with a bbox for fast windowed queries.
 
 schema:                 # from DESCRIBE; only what downstream depends on
   required_columns:
@@ -20,10 +20,10 @@ extent:
   tolerance_deg: 0.05   # a little slack for edge geometries
 
 freshness:
-  max_age_hours: 87600  # 10 years; the source is the frozen TIGER2020 vintage and never changes, so this only catches a table that was never rebuilt; # frozen 2020 vintage; the clause exists only because the gate requires one
+  max_age_hours: 87600  # 10 years; the source is the frozen TIGER2020 vintage and never changes, so this only catches a table that was never rebuilt
 
 volume:
-  min_rows: 1115        # exact: today's count from the frozen TIGER2020 file
+  min_rows: 250         # exact: today's count from the frozen TIGER2020 file
 
 on_violation: quarantine   # quarantine | halt — both stop the run;
                            # quarantine also saves offending rows to data/quarantine/

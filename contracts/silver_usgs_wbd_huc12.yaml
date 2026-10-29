@@ -17,13 +17,13 @@ geometry:
 
 extent:
   bbox: aoi             # from configs/_aoi.yaml — never typed coordinates
-  tolerance_deg: 0.5    # full watersheds overhang the AOI by design, by up to 0.41 degrees (south); still far tighter than wrong-CRS coordinates
+  tolerance_deg: 2.0    # whole watersheds overhang the AOI by design: measured 1.881° west, 0.293° south, 0.164° east, 0.204° north
 
 freshness:
   max_age_hours: 87600  # 10 years; # WBD is no longer updated by USGS; the clause exists only because the gate requires one
 
 volume:
-  min_rows: 83          # exact: today's count of HUC12s touching the AOI
+  min_rows: 76          # exact: today's count of HUC12s touching the AOI
 
 on_violation: quarantine   # quarantine | halt — both stop the run;
                            # quarantine also saves offending rows to data/quarantine/

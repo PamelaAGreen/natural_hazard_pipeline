@@ -16,7 +16,7 @@ freshness:
   max_age_hours: 26     # nightly + slack; the promise that the pipeline ran
 
 volume:
-  min_rows: 854427      # today's count; the nightly merge never deletes rows, so it can only grow
+  min_rows: 182462      # exact: today's count; # the merge never removes rows; raise this floor now and then as the table grows
 
 on_violation: quarantine   # quarantine | halt — both stop the run;
                            # no row-level checks apply here, so nothing is copied to data/quarantine/

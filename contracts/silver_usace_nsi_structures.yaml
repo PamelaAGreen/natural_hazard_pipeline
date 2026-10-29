@@ -20,10 +20,10 @@ extent:
   tolerance_deg: 0.05   # a little slack for edge geometries
 
 freshness:
-  max_age_hours: 17520  # 730 days; not in the nightly run, so the file changes only when rebuilt by hand
+  max_age_hours: 17520  # 730 days; not in the nightly run, so the file changes only when rebuilt by hand; # NSI releases are years apart; re-pull by hand when a new version is out
 
 volume:
-  min_rows: 1753891     # today's count is 1,948,768
+  min_rows: 450700      # about 90%; starting guess — NSI is a modeled inventory; today's count is 500,844
 
 on_violation: quarantine   # quarantine | halt — both stop the run;
                            # quarantine also saves offending rows to data/quarantine/

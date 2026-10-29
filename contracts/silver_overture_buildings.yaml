@@ -23,7 +23,7 @@ freshness:
   max_age_hours: 1680   # 70 days; silver only changes when the pinned release is moved by hand, and Overture deletes old releases after about 65 days
 
 volume:
-  min_rows: 1890000     # today's count is 1,989,859
+  min_rows: 598000      # about 95% of today's count, 630,131
 
 on_violation: quarantine   # quarantine | halt — both stop the run;
                            # quarantine also saves offending rows to data/quarantine/
