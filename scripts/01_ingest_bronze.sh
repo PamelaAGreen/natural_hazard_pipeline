@@ -311,6 +311,25 @@ land_duckdb_s3() {
   finish_vector "$layer" "$cfg" "$tmp" "$out"
 }
 
+# General: a ZIP with a File Geodatabase inside. The ZIP is downloaded first
+# with the download helper (some servers mishandle HTTP range requests, so
+# streaming it with /vsicurl/ can fail); source.gdb_path is the .gdb folder
+# inside the ZIP. Not wired to a layer: add the layer's line to method_for
+# when you add its config.
+land_zip_gdb() {
+  local layer="$1" cfg="$2" url gdb src_layer zip out tmp
+  url=$(cfg_require "$cfg" source url)
+  gdb=$(cfg_require "$cfg" source gdb_path)
+  src_layer=$(cfg_require "$cfg" source layer)
+  out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
+  zip="${TMP_DIR}/$(basename "$url")"
+  claim_temp "$tmp"
+  download "$url" "$zip"
+  ogr2ogr -f Parquet "$tmp" "/vsizip/${zip}/${gdb}" "$src_layer" \
+    -lco COMPRESSION=ZSTD
+  finish_vector "$layer" "$cfg" "$tmp" "$out" "$zip"
+}
+
 # 03: one county ZIP per county_fips in _aoi.yaml; source.url holds {fips}.
 # Each portal URL redirects to a dated ZIP with no .zip in its own path.
 # All ZIPs download first; each county's layer goes to its own temp
