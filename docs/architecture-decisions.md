@@ -1,0 +1,51 @@
+# Architecture decisions
+
+Date: 2026-11-05
+State: current (what runs today, steps 01-05)
+
+Format: `box → stated why`, recorded verbatim.
+
+## Sources
+- Area of interest: Rhode Island, all five counties, set once in configs/_aoi.yaml.
+- Eight external public sources (Overture Maps buildings, FEMA NFHL as one ZIP per AOI county, Census TIGER tracts and counties, USFS Wildfire Risk to Communities, USGS Water Data OGC API for stream, tidal and coastal gauges, USACE National Structure Inventory, USGS WBD HUC12, MRLC Annual NLCD) → "all external, all public, none produced by me". "Nothing is edited or collected by me; I only produce the derived layers (silver and the lake)."
+- Run by hand, not in the nightly-ri flow: USGS WBD HUC12 (the service often returns 504s), plus the USACE NSI structures and MRLC land cover (they change rarely).
+- Matt's raster examples (configs 07 and 08) → in the repo but not run.
+
+## Workloads
+- Nightly build → analytical: "Batch jobs that read and rewrite whole tables; nothing touches single records."
+- Contract gate → analytical: "It scans every table each night."
+- Querying the lake → analytical.
+- Transactional → none: "Nobody edits records; the lake only changes by whole-table refreshes."
+- Serving → "none yet. There is no web map or API."
+
+## Lake
+- Bronze (data/bronze/) → one bronze_<layer>.parquet per source in its native CRS, plus the land cover raster. "Landed raw by scripts/01_ingest_bronze.sh."
+- Silver (data/silver/) → one silver_<layer>.parquet per layer, built by scripts/02_optimize_silver.sh: EPSG:4326, geometry repaired, Hilbert sorted, with a bbox column.
+- DuckLake catalog (data/catalog/groundwork.ducklake, data in data/lake/) → eight tables: lake.silver_overture_buildings, lake.silver_fema_nfhl, lake.silver_census_tracts, lake.silver_tiger_counties, lake.silver_usgs_gauge_locations, lake.silver_usgs_gauge_daily, lake.silver_usace_nsi_structures, lake.silver_usgs_wbd_huc12.
+- Gold → "none yet. No pre-built answers exist; that comes in later weeks."
+
+## Engines
+- Nightly build, the nightly-ri flow in Prefect at 2 AM → "it was the course's second rung after cron, and it gives retries, run history and a dashboard, so a failed night is visible."
+- Ingest, GDAL (ogr2ogr, gdal_translate) and curl → "ogr2ogr reads almost any source format and writes GeoParquet; curl handles the downloads that need retries."
+- Optimize, DuckDB → "it writes GeoParquet with the sort, compression and bbox settings in one SQL step."
+- Refresh, DuckLake → "table names, atomic swaps and snapshots for rollback, without running a database server."
+- Contract gate, DuckDB via checks.sh as a Prefect task → "the checks are plain SQL against the silver files."
+- Querying the lake, DuckDB (CLI and UI) with DuckLake → "it runs locally, reads GeoParquet directly, and has spatial functions."
+- Overall → "Honestly, the engines came from the course; the reasons above are what I learned about why they fit."
+
+## Delivery
+- Consumer → "Nothing consumes it yet, apart from me running ad hoc queries in the DuckDB UI." Intentions, not built: "the data foundation for future modelling and possibly a web map."
+
+## The tier (where it deliberately stops)
+- "It stops at the lake: a nightly-updated, contract-checked set of tables that I'll use for a future model. That's all I need right now."
+- Not built: "a database server (PostGIS), a serving layer (tiles or an API), gold tables, cloud hosting or failure alerts, because nothing needs them yet. My focus is the analysis, not data engineering."
+
+## Named risks (accepted)
+
+Date: 2026-11-05
+
+1. Silent staleness → "There are no alerts by choice; the morning check is the alert, so if I skip it the lake can go stale for days without anyone knowing."
+2. Unlisted columns → "A column the contract doesn't list is not checked. The change passes the gate, the refresh puts it into the lake, and nothing fails until a query that uses the old name breaks. [...] That's the trade of a short required_columns list: I only guard the columns I depend on."
+3. Large releases at 10x → "The disk goes first." "A night with a big change, such as a new Overture release at 10x, could run for hours."
+4. Overlapping runs → "My protection is a habit: no manual rebuilds near 2 AM, and close the UI before going to bed. As the only user, I accept that."
+5. Provenance after 30 days → "After 30 days I can't reproduce the inputs: the snapshots have expired, and FEMA replaces old files at the source, so the old vintage can't be downloaded again. [...] That's a real gap for a model. When the model exists, its inputs need to be saved with it, not left to the 30-day window. For now I accept the risk."
