@@ -57,6 +57,7 @@ prompts, in order). Start there for the details.
 | **03 Build the data lake** | Registers silver in DuckLake: table names, snapshots, rollback | [`03_build_datalake/`](03_build_datalake/) | `scripts/03_build_datalake.sh` | `03-set-up-ducklake`, `03-refresh-a-table`, `03-time-travel` |
 | **04 Orchestration** | Runs the whole pipeline every night at 2 AM and makes failures visible | [`04_pipeline_orchestration/`](04_pipeline_orchestration/) | `scripts/04_pipeline_orchestration.sh` | `04-schedule-with-cron`, `04-stand-up-prefect`, `04-schedule-with-prefect`, `04-check-last-night` |
 | **05 Contracts and the gate** | Tests each silver table against its contract before the lake is refreshed | [`05_data_contracts_gates/`](05_data_contracts_gates/) | `checks.sh` | `05-write-a-contract`, `05-run-the-gate`, `05-wire-the-gate` |
+| **06 Architecture** | Draws the system as it runs today and defends every box: a diagram, a decision log and named risks. No code | [`06_architecture/`](06_architecture/) | none | none yet |
 
 **Architecture:** how the pieces fit together is in [`docs/architecture.mmd`](docs/architecture.mmd) (Mermaid diagram), with the reasons and named risks in [`docs/architecture-decisions.md`](docs/architecture-decisions.md).
 
@@ -77,6 +78,7 @@ natural_hazard_pipeline/
 ├── 03_build_datalake/
 ├── 04_pipeline_orchestration/
 ├── 05_data_contracts_gates/
+├── 06_architecture/
 ├── ingest.sh                  ← nightly step: download
 ├── optimize.sh                ← nightly step: build silver
 ├── checks.sh                  ← nightly step: the contract gate
