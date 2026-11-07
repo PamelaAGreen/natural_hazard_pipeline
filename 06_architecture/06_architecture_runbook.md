@@ -10,9 +10,8 @@ actually exists in the repo.
 
 ## Setup (once)
 
-- Skills `06-draw-the-architecture` and `06-defend-the-architecture`.
-  They are not in this repo's `.claude/skills/` yet, so add them before
-  running Prompts 0 to 2.
+- Skills at `.claude/skills/06-draw-the-architecture/` and
+  `06-defend-the-architecture/`.
 - Steps 01–05 work, so there is a real system to draw.
 
 ---
@@ -114,9 +113,7 @@ first, then push.
 ```
 
 **Adaptations:** two files, not three diagrams and three logs, and a push
-(the kit says no push). The agent's push failed because its shell has no
-GitHub credentials; the commit reached the remote with a later push from
-my own terminal.
+(the kit says no push).
 
 ## Cold-test rehearsal (a note)
 

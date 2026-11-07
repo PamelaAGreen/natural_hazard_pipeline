@@ -2,9 +2,8 @@
 
 Draw the Rhode Island pipeline as it runs today, then defend every box
 out loud. No code: the output is a diagram, a decision log and a list of
-risks accepted on purpose. Builds on the architecture kit from Matt Forrest's
-SpatialLab; Matt's original kit is kept locally for reference and is not
-in this repo.
+risks accepted on purpose. Builds on the architecture kit from
+[Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/).
 
 ## The idea
 
@@ -35,10 +34,8 @@ Produced by this step (elsewhere in the repo):
   diagram of the system as it runs today.
 - [`docs/architecture-decisions.md`](../docs/architecture-decisions.md):
   the decision log, with my reasons verbatim, and the named risks.
-
-The two agent skills, `06-draw-the-architecture` and
-`06-defend-the-architecture`, are not in this repo's `.claude/skills/`
-yet; the runbook describes what they do.
+- `.claude/skills/06-draw-the-architecture/` and
+  `06-defend-the-architecture/`: the two agent skills.
 
 ## What came out of it
 
