@@ -20,6 +20,7 @@ def nightly_ri():
     # a broken promise is not a network hiccup: no retries
     run.with_options(retries=0)("contract gate", "./checks.sh")
     run("refresh lake", "./refresh_lake.sh")
+    run("transform",    "./transform.sh")
 
 if __name__ == "__main__":
     if "--once" in sys.argv:

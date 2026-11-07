@@ -2,7 +2,8 @@
 # run_nightly.sh — the whole pipeline, in order, loudly.
 # Schedule: cron runs in this machine's LOCAL time. "0 2 * * *" = 2:00 AM
 # local (TZ printed in the log header). A server running UTC would fire at 2:00 UTC.
-# The contract gate (checks.sh) runs between optimize and refresh.
+# The contract gate (checks.sh) runs between optimize and refresh;
+# transform.sh runs after refresh.
 set -e
 cd "$(dirname "$0")"
 
@@ -23,6 +24,7 @@ LOG="logs/run_$(date +%Y%m%d_%H%M).log"
   ./optimize.sh &&
   ./checks.sh &&
   ./refresh_lake.sh &&
+  ./transform.sh &&
   echo "=== finished OK $(date) ==="
 } >> "$LOG" 2>&1 || {
   echo "=== FAILED $(date) — see above ===" >> "$LOG"

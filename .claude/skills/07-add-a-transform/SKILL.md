@@ -42,9 +42,11 @@ And transform.sh is fixed plumbing:
 set -e
 for f in transform/[0-9]*.sql; do
   echo "--- $f ---"
+  # the file's SQL goes inside -c: .read is a shell command, not SQL, and
+  # does not parse inside a -c string
   duckdb -c "LOAD ducklake; LOAD spatial;
              ATTACH 'ducklake:data/catalog/groundwork.ducklake' AS lake (DATA_PATH 'data/lake/');
-             .read $f"
+             $(cat "$f")"
 done
 ```
 
