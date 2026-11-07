@@ -19,14 +19,44 @@
 --                NULL if none within 100 m
 --   no_fp        ftprntid starts with 'none' (case-insensitive)
 --   is_phantom   no_fp AND (dist_ovt_m IS NULL OR dist_ovt_m > near_m)
---   occtype, val_struct, val_cont, found_ht, num_story, firmzone, geometry
+--   occtype, val_struct, val_cont, found_ht, num_story, firmzone
 --                carried from NSI as they are
+--   fema_zone    FLD_ZONE of the FEMA flood hazard polygon the point falls in;
+--                NULL if it falls in none (two meanings, see FEMA below)
+--   fema_sfha    SFHA_TF of that same polygon ('T' = special flood hazard
+--                area); NULL whenever fema_zone is NULL
+--   geometry     carried from NSI as it is
 --   Phantoms are flagged, not dropped.
 --
 -- WHY EACH SOURCE WINS (survivorship):
 --   NSI wins every attribute and the geometry (the structure inventory is
 --   the table's subject). Overture supplies only building_id and
---   dist_ovt_m.
+--   dist_ovt_m. FEMA (lake.silver_fema_nfhl) supplies only fema_zone and
+--   fema_sfha.
+--
+-- FEMA (design, verbatim): the current flood zone comes from the FEMA
+--   polygon the NSI point falls in (ST_Intersects; a containment test, so it
+--   is run in the stored 4326). If a point falls in more than one polygon,
+--   the most hazardous zone wins: V zones, then A zones, then everything
+--   else; then the lowest FLD_AR_ID. So there is exactly one row per fd_id.
+--   V zones are FLD_ZONE like 'V%'. A zones are A, AE, AH, AO, AR and A99
+--   (matched exactly: FEMA also uses the zone name 'AREA NOT INCLUDED',
+--   which must not rank as an A zone). Points in no polygon get NULL.
+--   Phantom or not, every point is kept.
+--   A NULL fema_zone has TWO meanings, and this table does not tell them
+--   apart:
+--     1. The point is outside Rhode Island. The AOI is a bounding rectangle
+--        that clips parts of Connecticut and Massachusetts into NSI, but
+--        FEMA is downloaded only for the AOI counties (state 44). At design
+--        time 138,977 of the 138,987 NULLs were in CT (planning regions
+--        09150, 09180) or MA (25005, 25021, 25027), by NSI cbfips.
+--     2. The point is in Rhode Island but in no FEMA polygon: 10 points at
+--        design time (1 in county 44001, 9 in 44007).
+--   Checked in dev before promotion: no point fell in two or more polygons,
+--   so the ranking rule has not yet decided a case. Against NSI's own
+--   firmzone, 361,521 of the 361,820 comparable points agree (99.92%); all
+--   299 disagreements are at the X / A or AE boundary, none involve V zones.
+--   fema_sfha was 'T' for every A, AE, AO and VE point and 'F' for every X.
 --
 -- near_m = 20 m, fixed. About the 98th percentile (21.2 m) of distances for
 -- points with a real footprint id (ftprntid not starting with 'none',
@@ -85,6 +115,21 @@ best AS (    -- nearest building per point; ties to the lowest id
   SELECT fd_id, id AS building_id, d
   FROM cand
   QUALIFY row_number() OVER (PARTITION BY fd_id ORDER BY d, id) = 1
+),
+fz AS (      -- the FEMA polygon each point falls in; most hazardous wins
+  SELECT fd_id, FLD_ZONE AS fema_zone, SFHA_TF AS fema_sfha
+  FROM (SELECT n.fd_id, f.FLD_ZONE, f.SFHA_TF, f.FLD_AR_ID
+        FROM nsi n
+        JOIN lake.silver_fema_nfhl f
+          ON f.bbox.xmin <= ST_X(n.geometry) AND f.bbox.xmax >= ST_X(n.geometry)
+         AND f.bbox.ymin <= ST_Y(n.geometry) AND f.bbox.ymax >= ST_Y(n.geometry)
+         AND ST_Intersects(f.geometry, n.geometry))
+  QUALIFY row_number() OVER (
+            PARTITION BY fd_id
+            ORDER BY CASE WHEN FLD_ZONE LIKE 'V%' THEN 1
+                          WHEN regexp_matches(FLD_ZONE, '^A(E|H|O|R|99)?$') THEN 2
+                          ELSE 3 END,
+                     FLD_AR_ID) = 1
 )
 SELECT n.fd_id,
        CASE WHEN b.d <= p.near_m THEN b.building_id END AS building_id,
@@ -92,8 +137,10 @@ SELECT n.fd_id,
        coalesce(lower(n.ftprntid) LIKE 'none%', false) AS no_fp,
        coalesce(lower(n.ftprntid) LIKE 'none%', false) AND (b.d IS NULL OR b.d > p.near_m) AS is_phantom,
        n.occtype, n.val_struct, n.val_cont, n.found_ht, n.num_story, n.firmzone,
+       fz.fema_zone, fz.fema_sfha,
        n.geometry
 FROM nsi n
 CROSS JOIN params p
 LEFT JOIN best b USING (fd_id)
+LEFT JOIN fz ON fz.fd_id = n.fd_id
 ORDER BY n.fd_id;
