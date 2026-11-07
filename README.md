@@ -58,6 +58,7 @@ prompts, in order). Start there for the details.
 | **04 Orchestration** | Runs the whole pipeline every night at 2 AM and makes failures visible | [`04_pipeline_orchestration/`](04_pipeline_orchestration/) | `scripts/04_pipeline_orchestration.sh` | `04-schedule-with-cron`, `04-stand-up-prefect`, `04-schedule-with-prefect`, `04-check-last-night` |
 | **05 Contracts and the gate** | Tests each silver table against its contract before the lake is refreshed | [`05_data_contracts_gates/`](05_data_contracts_gates/) | `checks.sh` | `05-write-a-contract`, `05-run-the-gate`, `05-wire-the-gate` |
 | **06 Architecture** | Draws the system as it runs today and defends every box: a diagram, a decision log and named risks. No code | [`06_architecture/`](06_architecture/) | none | `06-draw-the-architecture`, `06-defend-the-architecture` |
+| **07 Idempotency and transforms** | Proves the nightly run is safe to rerun, then builds derived lake tables from numbered SQL files, each with a grain check | [`07_idempotency_determinism/`](07_idempotency_determinism/) | `transform.sh` | `07-make-it-idempotent`, `07-add-a-transform`, `07-dev-sandbox` |
 
 **Architecture:** how the pieces fit together is in [`docs/architecture.mmd`](docs/architecture.mmd) (Mermaid diagram), with the reasons and named risks in [`docs/architecture-decisions.md`](docs/architecture-decisions.md).
 
@@ -72,6 +73,7 @@ natural_hazard_pipeline/
 ├── cards/                     ← reference cards (for example, GeoParquet settings)
 ├── configs/                   ← one YAML per data source, plus _aoi.yaml and _lake.yaml
 ├── contracts/                 ← one YAML contract per silver table
+├── transform/                 ← numbered SQL files that build derived lake tables
 ├── scripts/                   ← the numbered step scripts and lake helpers
 ├── 01_ingest_bronze/          ← step docs: README and runbook
 ├── 02_optimize_silver/
@@ -79,11 +81,13 @@ natural_hazard_pipeline/
 ├── 04_pipeline_orchestration/
 ├── 05_data_contracts_gates/
 ├── 06_architecture/
+├── 07_idempotency_determinism/
 ├── ingest.sh                  ← nightly step: download
 ├── optimize.sh                ← nightly step: build silver
 ├── checks.sh                  ← nightly step: the contract gate
 ├── refresh_lake.sh            ← nightly step: refresh the lake, expire old snapshots
-├── nightly_flow.py            ← the Prefect flow that runs the four steps (live scheduler)
+├── transform.sh               ← nightly step: run the transforms, skipping any whose inputs are unchanged
+├── nightly_flow.py            ← the Prefect flow that runs the five steps (live scheduler)
 ├── run_nightly.sh             ← the cron version of the same run (fallback)
 ├── environment.yml            ← the mgis environment
 └── .env.example               ← the API keys the pipeline needs, without values
@@ -170,7 +174,7 @@ The four numbered scripts print their usage when run with no arguments.
 Prefect runs the pipeline at 2 AM New York time:
 
 ```
-ingest ──▶ optimize ──▶ contract gate ──▶ refresh lake
+ingest ──▶ optimize ──▶ contract gate ──▶ refresh lake ──▶ transform
 ```
 
 Each step skips work when nothing has changed, so a quiet night takes a
