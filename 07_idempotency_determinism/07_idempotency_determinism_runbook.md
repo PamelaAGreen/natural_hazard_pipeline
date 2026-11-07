@@ -322,7 +322,9 @@ instead of one, each on a real question about the data.
 
 ## Prompt 6 — The morning habit, still running
 
-To be added.
+```
+/04-check-last-night
+```
 
 ## Prompt 7 — Cold-test rehearsal (you, no agent)
 
