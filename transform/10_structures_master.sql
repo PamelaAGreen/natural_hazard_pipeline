@@ -25,6 +25,9 @@
 --                NULL if it falls in none (two meanings, see FEMA below)
 --   fema_sfha    SFHA_TF of that same polygon ('T' = special flood hazard
 --                area); NULL whenever fema_zone is NULL
+--   in_aoi       true when the structure's county (the first 5 digits of
+--                cbfips) is one of the county_fips in configs/_aoi.yaml,
+--                false otherwise; never NULL
 --   geometry     carried from NSI as it is
 --   Phantoms are flagged, not dropped.
 --
@@ -58,6 +61,20 @@
 --   299 disagreements are at the X / A or AE boundary, none involve V zones.
 --   fema_sfha was 'T' for every A, AE, AO and VE point and 'F' for every X.
 --
+-- in_aoi (design, verbatim): true when the structure's county (the first 5
+--   digits of cbfips) is one of the county_fips in configs/_aoi.yaml (44001,
+--   44003, 44005, 44007, 44009), false otherwise. THE CODES ARE COPIED BY
+--   HAND from _aoi.yaml, as with measure_crs: SQL cannot read the YAML. If
+--   the AOI counties ever change, change the list in this file too.
+--   NSI's AOI is a bounding rectangle, so it also holds structures in
+--   Connecticut and Massachusetts; in_aoi marks them. At design time: 361,817
+--   structures true ($173.39B val_struct), 139,027 false ($68.02B), of
+--   241.41B in all 500,844 rows. cbfips is a 15-character string with no
+--   NULLs, so the first 5 characters are always the county code.
+--   in_aoi false does not guarantee a NULL fema_zone: 50 out-of-state
+--   structures near the border fall inside a Rhode Island FEMA polygon and
+--   have a zone. in_aoi true with a NULL fema_zone is the 10 genuine gaps.
+--
 -- near_m = 20 m, fixed. About the 98th percentile (21.2 m) of distances for
 -- points with a real footprint id (ftprntid not starting with 'none',
 -- measured over the 492,336 that have a building within 100 m); beyond it,
@@ -73,7 +90,7 @@ WITH params AS (
   SELECT 20.0 AS near_m, 100.0 AS search_m, 250.0 AS cell_m
 ),
 nsi AS (
-  SELECT fd_id, ftprntid, occtype, val_struct, val_cont, found_ht, num_story, firmzone, geometry,
+  SELECT fd_id, ftprntid, cbfips, occtype, val_struct, val_cont, found_ht, num_story, firmzone, geometry,
          ST_Transform(geometry, 'EPSG:4326', 'EPSG:5070', always_xy := true) AS g
   FROM lake.silver_usace_nsi_structures
 ),
@@ -138,6 +155,7 @@ SELECT n.fd_id,
        coalesce(lower(n.ftprntid) LIKE 'none%', false) AND (b.d IS NULL OR b.d > p.near_m) AS is_phantom,
        n.occtype, n.val_struct, n.val_cont, n.found_ht, n.num_story, n.firmzone,
        fz.fema_zone, fz.fema_sfha,
+       coalesce(left(n.cbfips, 5) IN ('44001', '44003', '44005', '44007', '44009'), false) AS in_aoi,
        n.geometry
 FROM nsi n
 CROSS JOIN params p
