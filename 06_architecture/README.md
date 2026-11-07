@@ -32,6 +32,8 @@ Produced by this step (elsewhere in the repo):
 
 - [`docs/architecture.mmd`](../docs/architecture.mmd): the Mermaid
   diagram of the system as it runs today.
+  - [`DuckLake Geospatial Data Pipeline ... .pdf`](../docs/DuckLake Geospatial Data Pipeline-2026-11-05-155812.pdf): the Mermaid
+  diagram of the system as it runs today.
 - [`docs/architecture-decisions.md`](../docs/architecture-decisions.md):
   the decision log, with my reasons verbatim, and the named risks.
 - `.claude/skills/06-draw-the-architecture/` and
