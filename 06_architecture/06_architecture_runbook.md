@@ -104,7 +104,7 @@ under a "Named risks (accepted)" heading with today's date. Change
 nothing else.
 ```
 
-## Prompt 7 — Commit
+## Prompt 3 — Commit
 
 ```
 Stage and commit docs/: architecture.mmd and architecture-decisions.md.
