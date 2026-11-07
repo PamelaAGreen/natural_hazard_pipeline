@@ -307,6 +307,7 @@ land_duckdb_s3() {
       FROM read_parquet('${url}', hive_partitioning = true)
       WHERE bbox.xmin > ${WEST}  AND bbox.xmax < ${EAST}
         AND bbox.ymin > ${SOUTH} AND bbox.ymax < ${NORTH}
+      ORDER BY id
     ) TO '${tmp}' (FORMAT parquet, COMPRESSION zstd);"
   finish_vector "$layer" "$cfg" "$tmp" "$out"
 }
@@ -564,6 +565,27 @@ land_usgs_daily() {
   # writes identical bytes
   local list
   list=$(IFS=,; echo "${pieces[*]}")
+
+  # The merge below only protects old rows from new ones. A NULL key never
+  # matches in the anti-join, and a duplicate key inside the download goes
+  # in twice. Fail loudly on either, with the keys, before bronze is touched.
+  # Nothing is deduplicated here.
+  local bad
+  bad=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet([${list}], union_by_name = true) WHERE time_series_id IS NULL OR time IS NULL;")
+  [[ "$bad" =~ ^[0-9]+$ ]] || die "Could not count NULL keys in the download (got '$bad')"
+  if [[ "$bad" -gt 0 ]]; then
+    echo "${bad} downloaded rows have a NULL time_series_id or time. First 20:" >&2
+    duckdb -c "SELECT time_series_id, time FROM read_parquet([${list}], union_by_name = true) WHERE time_series_id IS NULL OR time IS NULL LIMIT 20;" >&2
+    die "The download has NULL (time_series_id, time) keys. Bronze file left untouched."
+  fi
+  bad=$(duckdb -noheader -list -c "SELECT count(*) FROM (SELECT 1 FROM read_parquet([${list}], union_by_name = true) GROUP BY time_series_id, time HAVING count(*) > 1);")
+  [[ "$bad" =~ ^[0-9]+$ ]] || die "Could not count duplicate keys in the download (got '$bad')"
+  if [[ "$bad" -gt 0 ]]; then
+    echo "${bad} (time_series_id, time) keys appear more than once in the download. First 20:" >&2
+    duckdb -c "SELECT time_series_id, time, count(*) AS n FROM read_parquet([${list}], union_by_name = true) GROUP BY time_series_id, time HAVING count(*) > 1 ORDER BY n DESC, time_series_id, time LIMIT 20;" >&2
+    die "The download has duplicate (time_series_id, time) keys. Bronze file left untouched."
+  fi
+
   if [[ -f "$out" ]]; then
     duckdb -c "COPY (
       WITH new AS (SELECT * FROM read_parquet([${list}], union_by_name = true))
