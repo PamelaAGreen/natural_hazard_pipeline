@@ -380,6 +380,20 @@ ATTACH 'ducklake:data/catalog/groundwork.ducklake' AS lake (DATA_PATH 'data/lake
 SELECT count(*) AS rows, sum(hash(t)::HUGEINT) AS column_hash FROM lake.structures_master t;"
 ```
 
+The whole double-run proof as one script. It runs `./run_nightly.sh` twice
+(61 seconds apart, so each run gets its own log), captures per-table row
+counts and column hashes, the lake snapshot count and the gauge daily
+duplicate and NULL key counts after each run, diffs the two captures and
+prints `IDEMPOTENT` or the differences. It takes two full nightly runs:
+
+```bash
+scripts/07_double_run.sh
+```
+
+The captures stay in `data/_tmp/double_run_1.txt` and `double_run_2.txt`.
+`scripts/07_double_run.sh --capture-only <file>` writes one capture without
+running the pipeline (read-only).
+
 To try a change safely, copy the transform to a scratch file, change
 `lake.structures_master` to `lake.dev_structures_master` in it, run it, compare
 it with the real table, then `DROP TABLE lake.dev_structures_master;`. Keep
