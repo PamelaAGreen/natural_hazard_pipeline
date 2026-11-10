@@ -1,0 +1,270 @@
+# 08 — Spatial Joins
+
+Join the structures to watersheds and flood zones with point-in-polygon
+joins, keep the grain, and summarize every watershed by flood band and
+gauges. Benchmark the join in a second engine. Builds on the spatial-joins
+kit from [Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/).
+
+## The idea
+
+**A point-in-polygon join** puts each structure (a point) in the polygon that
+contains it, with `ST_Within(point, polygon)`. If the polygons do not overlap,
+a point lands in at most one, so one structure stays one row. **The grain** is
+what one row means: here, one row per structure (`fd_id`), and one row per
+HUC12. A join that multiplies rows is a wrong answer with a successful exit
+code, so every transform ends with the grain check from step 07. A
+**LEFT JOIN** keeps every structure: one in no polygon keeps its row, with
+NULL.
+
+**The SFHA** is FEMA's Special Flood Hazard Area, the zones with a 1% annual
+chance of flooding (`fema_sfha = 'T'`: A, AE, AH, AO and V zones). **The 0.2%
+band** is the area FEMA maps as shaded X: a 0.2% annual chance of flooding, the
+"500-year" flood. **The 500-year extent is the SFHA plus the 0.2% band.** A
+structure outside the SFHA can still flood in a larger storm, so each
+structure gets a flood band:
+
+| `flood_band` | Rule |
+|---|---|
+| `SFHA` | `fema_sfha = 'T'` |
+| `0.2 PCT` | `fema_zone = 'X'` and the polygon's subtype is `0.2 PCT ANNUAL CHANCE FLOOD HAZARD` or `AREA WITH REDUCED FLOOD RISK DUE TO LEVEE` |
+| `OUTSIDE` | everything else, including no FEMA polygon |
+
+**Gauges** are counted per watershed in two kinds: stream gauges, which
+measure river flow, and coastal gauges, which measure tide and storm surge.
+
+## What's in here
+
+```
+08_spatial_joins/
+├── README.md                       ← this overview, the design, results
+└── 08_spatial_joins_runbook.md     ← the prompts, in order
+```
+
+Used by this step (elsewhere in the repo):
+
+- `transform/10_structures_master.sql`: gained `huc12`, the four population
+  columns, `fema_subty` and `flood_band`. Its header holds the design,
+  verbatim.
+- `transform/20_huc12_summary.sql`: the new transform, one row per HUC12.
+  Its header holds the design, verbatim.
+- `transform.sh` (repo root): runs both, skipping one whose inputs have not
+  changed.
+- `docs/architecture-decisions.md`: a new section, "Engine for the spatial
+  joins".
+- `data/export/` (not in git): `structures_for_bench.parquet` and
+  `huc12_for_bench.parquet`, the benchmark's shared inputs, exported from the
+  lake. The two timing scripts ran from a scratch folder and are not in the
+  repo; the runbook's "Without the agent" has the commands.
+- `.claude/skills/08-the-big-join/`, `08-benchmark-an-engine/`, and the step 07
+  skills `07-add-a-transform/` and `07-dev-sandbox/`: the agent skills.
+
+## The facts the design rests on
+
+All read-only, before the design, rechecked by query before this was written:
+
+- **HUC12** (`lake.silver_usgs_wbd_huc12`): 76 rows, 23 columns. `huc12` is
+  unique and never NULL. `tohuc` (the downstream HUC12) exists with 0 NULLs. 0
+  invalid geometries.
+- **Overlaps:** 193 pairs of HUC12s touch or intersect. Only 2 pairs overlap by
+  any area, and the largest is 0.21 m² (measured in EPSG:5070).
+- **Structures against HUC12:** all 361,817 `in_aoi` structures and all 139,027
+  others fall in exactly one HUC12; none in zero, none in two or more. 57 of the
+  76 HUC12s contain at least one `in_aoi` structure.
+- **Gauges** (`lake.silver_usgs_gauge_locations`): 507, by `site_type_code`:
+  `ST` Stream 475, `OC-CO` Coastal 27, `ST-TS` Tidal stream 4, `OC` Ocean 1. All
+  507 fall in exactly one HUC12. 51 of the 57 HUC12s with `in_aoi` structures
+  have a gauge of some type.
+- **Population** (`lake.silver_usace_nsi_structures`): `pop2amu65`,
+  `pop2amo65`, `pop2pmu65`, `pop2pmo65` (2 AM and 2 PM, under 65 and 65 and
+  over), 0 NULLs in 500,844 rows. Totals for the 361,817 `in_aoi` structures:
+  2 AM 932,301 under 65 and 203,933 over; 2 PM 897,999 under and 196,934 over.
+
+## The gold tables
+
+### `lake.structures_master`: the new columns
+
+Still one row per NSI structure (grain key `fd_id`); 500,844 rows. Seven
+columns were added, in two promotions (`huc12` and the four population
+columns, then `fema_subty` and `flood_band`), each through a dev table first:
+
+| Column | What it is |
+|---|---|
+| `huc12` | 12-digit code of the HUC12 the point falls in (`ST_Within`); NULL if none. 0 NULLs |
+| `pop2amu65`, `pop2amo65` | NSI estimated people at 2 AM (night), under 65 and 65 and over |
+| `pop2pmu65`, `pop2pmo65` | NSI estimated people at 2 PM (day), under 65 and 65 and over |
+| `fema_subty` | `ZONE_SUBTY` of the same FEMA polygon that gives `fema_zone` (no new join) |
+| `flood_band` | `SFHA`, `0.2 PCT` or `OUTSIDE`, by the rule above; never NULL |
+
+The population columns come from the NSI row itself, so they are carried in
+the NSI step instead of a second join on `fd_id`.
+
+### `lake.huc12_summary`
+
+**One row per HUC12 (grain key `huc12`).** All 76 are kept; one with no
+gauges or no structures gets 0. 21 columns:
+
+| Columns | What they are |
+|---|---|
+| `huc12`, `name`, `areasqkm`, `geometry` | carried from the HUC12 |
+| `n_gauges_stream` | gauges with `site_type_code` `ST` or `ST-TS`, `ST_Within` the HUC12 |
+| `n_gauges_coastal` | gauges with `site_type_code` `OC-CO`; Ocean (`OC`) is left out |
+| `sfha_*`, `pct02_*`, `out_*` | for each flood band, five measures: `n_struct`, `val_struct`, `val_cont`, `pop_night` (`pop2amu65 + pop2amo65`), `pop_day` (`pop2pmu65 + pop2pmo65`). Fifteen columns, for example `pct02_val_struct` |
+
+Structures come from `structures_master`, only `in_aoi` and not
+`is_phantom`, each counted in the HUC12 in its `huc12` column and the band in
+its `flood_band`. The 500-year extent is `sfha_` plus `pct02_`. The three
+bands together are every structure that passes the filters.
+
+## Decisions
+
+**No tie rule.** The HUC12s do not overlap (193 touching pairs, 2 with any
+overlap, the largest 0.21 m²), and 0 of 500,844 points fall in two HUC12s. If a
+point could match two, a rule would be needed; here none decides a case.
+
+**Stream and coastal gauges are counted separately, and Ocean is left out.**
+`ST` and `ST-TS` measure river flow, `OC-CO` measures tide and storm surge,
+and they answer different questions. The one Ocean gauge is not in either
+count. That gives 479 stream and 27 coastal gauges in the table.
+
+**`in_aoi` and not `is_phantom` for every total.** The AOI is a rectangle, so
+`in_aoi` leaves out the Connecticut and Massachusetts structures. A phantom is
+a point with no building footprint that sits far from any building, more likely
+a building Overture lacks than a structure there. 361,817 structures are
+`in_aoi`; 360,531 remain without phantoms.
+
+**Levee areas count in the 0.2% band.** FEMA maps them as shaded X. 559
+structures are in levee areas, worth $2.45B.
+
+**Structures outside the SFHA are kept as their own band.** They can still flood
+in larger storms, but they are not covered by FEMA flood insurance
+requirements. The gauges in these subbasins matter for storms whose impacts reach
+beyond the SFHA.
+
+**DuckDB stays the engine.** SedonaDB was about 6x faster, but the join takes
+under 3 seconds either way, which does not matter for a nightly job. One engine
+keeps the transforms plain SQL files that read lake tables by name. I would
+revisit SedonaDB if a join gets slow, for example one against many complex
+flood polygons. Recorded in `docs/architecture-decisions.md`.
+
+**The band is set once, in `structures_master`.** `huc12_summary` reads
+`flood_band` and does not recompute it.
+
+**One change at a time, dev first.** The HUC12 and population columns, the flood
+band and the three-band summary each went to a `lake.dev_*` table first, were
+compared with the real table, and were promoted only after a "promote". Each dev
+table was dropped.
+
+## Results
+
+**Benchmark:** 500,844 structure points `ST_Within` 76 HUC12 polygons, LEFT
+JOIN, both engines reading the same GeoParquet files. Three runs each, every run
+in a fresh process; medians:
+
+| Engine | Version | Rows | Seconds (3 runs) | Median |
+|---|---|---|---|---|
+| DuckDB | 1.5.6 (CLI) | 500,844 | 2.635, 2.566, 2.581 | **2.58 s** |
+| SedonaDB | 0.5.0 | 500,844 | 0.705, 0.425, 0.427 | **0.43 s** |
+
+Identical results: 500,844 rows from each, 500,844 distinct `fd_id`, and 0
+`fd_id` with a different `huc12`. Apple M1 Pro, 10 cores, 16 GB. The structures
+file is sorted by `fd_id`, not Hilbert-sorted, and the bbox prefilter was not
+used. I wrote no winner; the gap is about 6x.
+
+**Counts by flood band** (`in_aoi`, not `is_phantom`, `lake.structures_master`):
+
+| `flood_band` | Structures | `val_struct` | Night pop | Day pop |
+|---|---|---|---|---|
+| SFHA | 13,850 | $7.37B | 31,758 | 34,281 |
+| 0.2 PCT | 13,859 | $9.51B | 38,920 | 56,418 |
+| OUTSIDE | 332,822 | $156.02B | 1,061,293 | 1,002,632 |
+| all | 360,531 | $172.90B | 1,131,971 | 1,093,331 |
+
+The 500-year extent, SFHA plus 0.2 PCT, is 27,709 structures worth $16.88B,
+with 70,678 people at night and 90,699 by day (one query over both bands). The
+0.2 PCT count is 13,300 in shaded X plus the 559 in levee areas. The 3,524
+shaded X polygons in the lake are spread over all five counties (`DFIRM_ID`
+44001C: 64, 44003C: 702, 44005C: 318, 44007C: 1,306, 44009C: 1,134). Polygon
+counts show each county has a mapped 0.2% extent; they do not show how much
+of each county it covers, which I did not measure.
+
+**Grain:** `huc12_summary` has 76 rows and 76 distinct `huc12`. Its band counts
+add up to 360,531, the same as `structures_master` under the same filters.
+
+**The gauge gaps** (HUC12s with structures in a band and no stream gauge):
+
+| Band | HUC12s with structures | No stream gauge |
+|---|---|---|
+| SFHA | 53 | 5 |
+| 0.2 PCT | 46 | 5 |
+| OUTSIDE | 55 | 5 |
+
+Counting stream and coastal together, 4 of the 53 SFHA HUC12s and 4 of the 46
+0.2 PCT HUC12s have neither. 19 HUC12s have no structures after the filters.
+
+**Top 5 HUC12s by `val_struct` in the SFHA:**
+
+| HUC12 | Name | Structures | `val_struct` | Stream | Coastal |
+|---|---|---|---|---|---|
+| 010900040909 | Lower East Passage | 1,164 | $864.1M | 0 | 0 |
+| 010900060103 | Ninigret Pond-Frontal Block Island Sound | 2,399 | $735.3M | 5 | 0 |
+| 010900040908 | Lower West Passage | 1,038 | $619.1M | 7 | 0 |
+| 010900040901 | Seekonk River-Providence River | 660 | $580.3M | 6 | 1 |
+| 010900040702 | Barrington River-Warren River | 738 | $424.2M | 3 | 0 |
+
+**Top 5 by `val_struct` in the 0.2% band:**
+
+| HUC12 | Name | Structures | `val_struct` | Stream | Coastal |
+|---|---|---|---|---|---|
+| 010900040901 | Seekonk River-Providence River | 1,774 | $2.54B | 6 | 1 |
+| 010900040502 | Woonasquatucket River | 251 | $857.2M | 11 | 0 |
+| 010900040908 | Lower West Passage | 887 | $690.7M | 7 | 0 |
+| 010900040702 | Barrington River-Warren River | 1,253 | $677.5M | 3 | 0 |
+| 010900040909 | Lower East Passage | 903 | $571.6M | 0 | 0 |
+
+- **Lower East Passage** has the highest SFHA value ($864.1M) and no gauges at
+  all, stream or coastal.
+- **Seekonk River-Providence River:** its 0.2% band value ($2.54B) is about four
+  times its SFHA value ($580.3M; ratio 4.38).
+- **Day population in the 0.2% band** (56,418) is higher than night (38,920).
+  In the SFHA it is also higher (34,281 against 31,758); outside both bands it
+  is lower (1,002,632 against 1,061,293).
+
+## Lessons
+
+- **Repeat runs in one process lied.** The first SedonaDB run took 0.727 s and
+  the next two 0.050 s and 0.045 s, about 15x faster, which looked like caching.
+  DuckDB's repeats were flat. Time fresh processes, and print every run.
+- **A write-up can add numbers wrong while the data is right.** I wrote the
+  all-rows SFHA count as 13,942; the zone rows add to 13,950, and so does the
+  band. The breakdown then seemed to total 500,836, not 500,844, which sent me
+  looking for 8 missing structures that were never missing. Compute totals by
+  query, never by hand.
+- **The transform skip works both ways.** Promoting `flood_band` into
+  `structures_master` rebuilt it (snapshot 43), and `huc12_summary` rebuilt too
+  (44), because its input table changed though its SQL did not. Promoting the
+  three-band summary rebuilt only that transform; `structures_master` was
+  skipped, "inputs unchanged since snapshot 43". That closes the step 07 gap, a
+  rebuild caused by a changed input table. A header-only edit also rebuilds
+  (snapshot 41), because the fingerprint hashes the whole file.
+
+## Not done here
+
+- **NOAA tide gauges for coastal flooding.** The 27 USGS coastal gauges are
+  what the table has. NOAA CO-OPS tide gauges would be a new ingest.
+- **Gauges one and two subbasins upstream.** That would walk `tohuc`, which
+  exists with 0 NULLs but has not been checked for basins that drain out of the
+  table.
+- **Filtering gauges by activity or record length.** Every gauge of the chosen
+  types counts, active or not.
+- **Building footprints touching the SFHA.** Structures are NSI points; a
+  footprint partly in the zone is not counted.
+- **SedonaDB in the nightly.** DuckDB stays the engine.
+- **The benchmark's limits.** One join only, points against 76 polygons. It did
+  not test a polygon-to-polygon join or a join against many complex polygons
+  like the FEMA zones, where Harris showed a much bigger gap. The structures
+  file was not Hilbert-sorted and the bbox prefilter was not used, so both times
+  could be faster.
+- **The nightly has not run with `20_huc12_summary.sql`.** `./transform.sh` has
+  been run by hand.
+- **The morning check** is to be added, and the cold test was done in the other
+  repo and is not repeated here.
