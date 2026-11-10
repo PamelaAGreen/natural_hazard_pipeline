@@ -1,6 +1,7 @@
 -- transform/10_structures_master.sql
 -- WHAT: one row per NSI structure (grain key: fd_id), with its nearest
---   Overture building, the HUC12 it sits in, and its NSI population counts.
+--   Overture building, the HUC12 it sits in, its NSI population counts, and
+--   its flood band.
 --   Every NSI point is kept; nothing is dropped.
 --
 -- MATCHING (design, verbatim):
@@ -26,6 +27,10 @@
 --                NULL if it falls in none (two meanings, see FEMA below)
 --   fema_sfha    SFHA_TF of that same polygon ('T' = special flood hazard
 --                area); NULL whenever fema_zone is NULL
+--   fema_subty   ZONE_SUBTY of that same polygon (for example 'FLOODWAY' or
+--                '0.2 PCT ANNUAL CHANCE FLOOD HAZARD'); NULL when the polygon
+--                has no subtype or the point is in no polygon
+--   flood_band   'SFHA', '0.2 PCT' or 'OUTSIDE'; never NULL (see FLOOD BAND)
 --   in_aoi       true when the structure's county (the first 5 digits of
 --                cbfips) is one of the county_fips in configs/_aoi.yaml,
 --                false otherwise; never NULL
@@ -69,6 +74,19 @@
 --   firmzone, 361,521 of the 361,820 comparable points agree (99.92%); all
 --   299 disagreements are at the X / A or AE boundary, none involve V zones.
 --   fema_sfha was 'T' for every A, AE, AO and VE point and 'F' for every X.
+--
+-- FLOOD BAND (design, verbatim): fema_subty comes from the same FEMA polygon
+--   that gives fema_zone (no new join). flood_band:
+--   - 'SFHA' when fema_sfha = 'T';
+--   - '0.2 PCT' when fema_zone = 'X' and fema_subty is '0.2 PCT ANNUAL CHANCE
+--     FLOOD HAZARD' or 'AREA WITH REDUCED FLOOD RISK DUE TO LEVEE';
+--   - 'OUTSIDE' for everything else, including no FEMA polygon.
+--   The 0.2% annual-chance ("500-year") extent is the SFHA plus shaded X, that
+--   is, the first two bands together. Levee areas count as shaded X because
+--   FEMA maps them that way. The band matters because structures outside the
+--   SFHA can still flood in larger storms. The polygon-ranking rule above is
+--   unchanged and does not look at the subtype; no point fell in two or more
+--   polygons at design time, so the chosen polygon is the only one.
 --
 -- in_aoi (design, verbatim): true when the structure's county (the first 5
 --   digits of cbfips) is one of the county_fips in configs/_aoi.yaml (44001,
@@ -162,8 +180,8 @@ best AS (    -- nearest building per point; ties to the lowest id
   QUALIFY row_number() OVER (PARTITION BY fd_id ORDER BY d, id) = 1
 ),
 fz AS (      -- the FEMA polygon each point falls in; most hazardous wins
-  SELECT fd_id, FLD_ZONE AS fema_zone, SFHA_TF AS fema_sfha
-  FROM (SELECT n.fd_id, f.FLD_ZONE, f.SFHA_TF, f.FLD_AR_ID
+  SELECT fd_id, FLD_ZONE AS fema_zone, SFHA_TF AS fema_sfha, ZONE_SUBTY AS fema_subty
+  FROM (SELECT n.fd_id, f.FLD_ZONE, f.SFHA_TF, f.ZONE_SUBTY, f.FLD_AR_ID
         FROM nsi n
         JOIN lake.silver_fema_nfhl f
           ON f.bbox.xmin <= ST_X(n.geometry) AND f.bbox.xmax >= ST_X(n.geometry)
@@ -190,7 +208,12 @@ SELECT n.fd_id,
        coalesce(lower(n.ftprntid) LIKE 'none%', false) AS no_fp,
        coalesce(lower(n.ftprntid) LIKE 'none%', false) AND (b.d IS NULL OR b.d > p.near_m) AS is_phantom,
        n.occtype, n.val_struct, n.val_cont, n.found_ht, n.num_story, n.firmzone,
-       fz.fema_zone, fz.fema_sfha,
+       fz.fema_zone, fz.fema_sfha, fz.fema_subty,
+       CASE WHEN fz.fema_sfha = 'T' THEN 'SFHA'
+            WHEN fz.fema_zone = 'X' AND fz.fema_subty IN
+                 ('0.2 PCT ANNUAL CHANCE FLOOD HAZARD', 'AREA WITH REDUCED FLOOD RISK DUE TO LEVEE')
+                 THEN '0.2 PCT'
+            ELSE 'OUTSIDE' END AS flood_band,
        coalesce(left(n.cbfips, 5) IN ('44001', '44003', '44005', '44007', '44009'), false) AS in_aoi,
        hz.huc12,
        n.pop2amu65, n.pop2amo65, n.pop2pmu65, n.pop2pmo65,
