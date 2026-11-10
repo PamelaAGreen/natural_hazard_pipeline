@@ -51,7 +51,7 @@ Used by this step (elsewhere in the repo):
 | `ingest.sh` | Every layer except NSI, HUC12 and land cover (large downloads that change yearly, or a source that no longer changes; run by hand). Gauge daily values download only the last 90 days. | the new file is byte-identical to the old one |
 | `optimize.sh` | Every silver layer except NSI | bronze isn't newer than silver |
 | `checks.sh` (the contract gate, step 05) | Every contract, between optimize and refresh | never skipped; a broken promise stops the run before the lake is touched |
-| `refresh_lake.sh` | Every lake table except NSI, then snapshot expiry | the silver file's checksum hasn't changed |
+| `refresh_lake.sh` | Every silver-backed lake table except NSI, then snapshot expiry | the silver file's checksum hasn't changed |
 
 On a night with no new data, every step skips its work: in the test run a
 clean ingest pass took 2 min 45 s and the other steps about 11 s

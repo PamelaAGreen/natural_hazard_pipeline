@@ -217,6 +217,9 @@ NSI wins every attribute and the geometry; Overture supplies only
 `building_id` and `dist_ovt_m`; FEMA supplies only `fema_zone` and
 `fema_sfha`.
 
+Step 08 added seven columns (`huc12`, four population columns, `fema_subty`,
+`flood_band`); see [`08_spatial_joins/README.md`](../08_spatial_joins/README.md).
+
 ## Decisions
 
 **Compare contents, not bytes.** Counts and column hashes are the honest
@@ -337,7 +340,11 @@ Island FEMA polygon.
   data in the double run.
 - **A rebuild caused by a changed input table is untested.** A changed SQL file
   rebuilt the table twice (the FEMA and `in_aoi` promotions); a refreshed lake
-  input has not triggered one yet.
+  input has not triggered one yet. Tested in step 08: a changed
+  `structures_master` rebuilt `huc12_summary` (snapshots 43 and 44), and an
+  unchanged input skipped. That was a rebuilt derived table, not a silver table
+  refreshed by `refresh_lake.sh`; that case I have not seen
+  (see [`08_spatial_joins/`](../08_spatial_joins/)).
 - **The full nightly has not run with the transform step.** `./transform.sh`
   has been run by hand.
 - **The ranking rule for overlapping FEMA polygons has never fired,** because

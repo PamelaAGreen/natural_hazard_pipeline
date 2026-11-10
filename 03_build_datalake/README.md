@@ -118,6 +118,9 @@ the seven vector layers (`silver_overture_buildings`, `silver_fema_nfhl`,
 | silver_usgs_gauge_locations | 507 | 0.1 MB |
 | silver_tiger_counties | 5 | 0.1 MB |
 
+The two derived tables, `structures_master` and `huc12_summary`, come from
+`transform/` (steps 07 and 08) and are not registered by `setup`.
+
 ## Decisions
 
 **CRS settings live in `configs/_aoi.yaml`.** `silver_crs` is the CRS

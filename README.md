@@ -22,9 +22,13 @@ Matt's original kit is not in this repo; the versions here are adapted to this p
 ## Status
 
 **Foundations: complete.** The data is landed, stored, named, scheduled
-and trusted (steps 01 to 05 below).
+and trusted (steps 01 to 05 below). Steps 06 to 08 add the architecture,
+the transforms and the spatial joins.
 
-**Next:** gold layers built on this foundation: analysis,
+**First gold tables:** `structures_master` and `huc12_summary`, built by the
+nightly transforms (steps 07 and 08).
+
+**Next:** more gold layers built on this foundation: analysis,
 classification, web mapping and cloud deployment.
 
 ## How the data flows
@@ -40,7 +44,7 @@ public sources ──▶ bronze ──▶ silver ──▶ gate ──▶ lake
 |---|---|---|
 | **Bronze** | `data/bronze/` | the source data as landed, raw: native CRS, fields as delivered, saved as (Geo)Parquet (rasters as GeoTIFF) |
 | **Silver** | `data/silver/` | one Parquet file per layer: GeoParquet in EPSG:4326 with a `bbox` column, Hilbert-sorted over the area of interest, ZSTD (valid MULTIPOLYGONs, or POINTs for gauges and structures); the daily gauge values are a plain table |
-| **Lake** | `data/catalog/` and `data/lake/` | a DuckLake catalog over the silver tables, with every change kept as a snapshot |
+| **Lake** | `data/catalog/` and `data/lake/` | a DuckLake catalog over the silver tables, with every change kept as a snapshot, plus the derived tables built by `transform/` (`structures_master`, `huc12_summary`) |
 
 `data/` is not in git; the pipeline rebuilds it.
 

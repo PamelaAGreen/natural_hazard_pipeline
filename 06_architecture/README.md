@@ -47,6 +47,9 @@ Produced by this step (elsewhere in the repo):
   edits records), serving (no web map or API) and gold (no pre-built
   answers yet).
 - Five risks accepted on the record (below).
+- Since step 08 the gold zone holds two derived tables (`structures_master`,
+  `huc12_summary`); see [`08_spatial_joins/`](../08_spatial_joins/). The
+  bullets and verdict here record the session as it was.
 
 ## The defend verdict
 

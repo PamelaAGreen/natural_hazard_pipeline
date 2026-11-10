@@ -1,7 +1,7 @@
 # Architecture decisions
 
 Date: 2026-11-05
-State: current (what runs today, steps 01-05)
+State: as of 2026-11-05 (what ran then, steps 01-05). Update 2026-11-10: later changes are in the dated updates below and in the step 07 and 08 READMEs.
 
 Format: `box → stated why`, recorded verbatim.
 
@@ -23,6 +23,8 @@ Format: `box → stated why`, recorded verbatim.
 - Silver (data/silver/) → one silver_<layer>.parquet per layer, built by scripts/02_optimize_silver.sh: EPSG:4326, geometry repaired, Hilbert sorted, with a bbox column.
 - DuckLake catalog (data/catalog/groundwork.ducklake, data in data/lake/) → eight tables: lake.silver_overture_buildings, lake.silver_fema_nfhl, lake.silver_census_tracts, lake.silver_tiger_counties, lake.silver_usgs_gauge_locations, lake.silver_usgs_gauge_daily, lake.silver_usace_nsi_structures, lake.silver_usgs_wbd_huc12.
 - Gold → "none yet. No pre-built answers exist; that comes in later weeks."
+- Update 2026-11-10 → Gold: two derived tables now exist, lake.structures_master and lake.huc12_summary, built by transform.sh (steps 07 and 08).
+- Update 2026-11-10 → DuckLake catalog: ten tables, the eight lake.silver_* tables above plus the two derived tables.
 
 ## Engines
 - Nightly build, the nightly-ri flow in Prefect at 2 AM → "it was the course's second rung after cron, and it gives retries, run history and a dashboard, so a failed night is visible."
@@ -32,6 +34,7 @@ Format: `box → stated why`, recorded verbatim.
 - Contract gate, DuckDB via checks.sh as a Prefect task → "the checks are plain SQL against the silver files."
 - Querying the lake, DuckDB (CLI and UI) with DuckLake → "it runs locally, reads GeoParquet directly, and has spatial functions."
 - Overall → "Honestly, the engines came from the course; the reasons above are what I learned about why they fit."
+- Update 2026-11-10 → Transforms, DuckDB SQL through transform.sh: numbered files in transform/, run in order after the lake refresh, each skipped when its inputs are unchanged. → "Analytical batch work over tables already in the lake: no server needed, and the design lives in the SQL files in git."
 
 ## Engine for the spatial joins
 
@@ -48,7 +51,9 @@ State: current (the structures × HUC12 join in transform 10)
 
 ## The tier (where it deliberately stops)
 - "It stops at the lake: a nightly-updated, contract-checked set of tables that I'll use for a future model. That's all I need right now."
+- Update 2026-11-10 → Contracts: the gate covers the eight silver tables only. lake.structures_master and lake.huc12_summary have no contract; their only check is the grain check, run by hand.
 - Not built: "a database server (PostGIS), a serving layer (tiles or an API), gold tables, cloud hosting or failure alerts, because nothing needs them yet. My focus is the analysis, not data engineering."
+- Update 2026-11-10 → Not built: two gold tables now exist (lake.structures_master and lake.huc12_summary). The database server, the serving layer, cloud hosting and failure alerts are still not built.
 
 ## Named risks (accepted)
 
