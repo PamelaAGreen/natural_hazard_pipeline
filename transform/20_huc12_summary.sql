@@ -1,19 +1,21 @@
 -- transform/20_huc12_summary.sql
 -- WHAT: one row per HUC12 watershed (grain key: huc12), with its stream and
---   coastal gauge counts and its structures split inside / outside the SFHA.
---   All 76 HUC12s are kept; one with no gauges or no structures gets 0.
+--   coastal gauge counts and its structures split into three flood bands:
+--   SFHA, 0.2 PCT and OUTSIDE. All 76 HUC12s are kept; one with no gauges or
+--   no structures gets 0.
 --
 -- COLUMNS:
 --   huc12, name, areasqkm   carried from lake.silver_usgs_wbd_huc12
 --   n_gauges_stream         gauges with site_type_code ST or ST-TS
 --   n_gauges_coastal        gauges with site_type_code OC-CO
---   For structures, each measure twice, suffix _in_sfha and _out_sfha:
---   n_struct_*              number of structures
---   val_struct_*            sum of val_struct
---   val_cont_*              sum of val_cont
---   pop_night_*             sum of pop2amu65 + pop2amo65 (2 AM population,
+--   For structures, the same five measures for each band, with the prefix
+--   sfha_, pct02_ or out_:
+--   *n_struct               number of structures
+--   *val_struct             sum of val_struct
+--   *val_cont               sum of val_cont
+--   *pop_night              sum of pop2amu65 + pop2amo65 (2 AM population,
 --                           under 65 plus 65 and over)
---   pop_day_*               sum of pop2pmu65 + pop2pmo65 (2 PM population,
+--   *pop_day                sum of pop2pmu65 + pop2pmo65 (2 PM population,
 --                           under 65 plus 65 and over)
 --   geometry                carried from the HUC12
 --
@@ -35,16 +37,22 @@
 --   building, which are more likely a building Overture lacks than a real
 --   structure at that point.
 --
--- SFHA (design, verbatim): inside the SFHA means fema_sfha = 'T'; everything
---   else is outside. That includes 'F' and a NULL fema_sfha (a point in no
---   FEMA polygon), so inside + outside is every structure that passes the
---   filters above.
+-- FLOOD BANDS (design, verbatim): the band is flood_band from
+--   lake.structures_master (set in transform 10), so it is not recomputed here:
+--   - sfha_: flood_band = 'SFHA' (fema_sfha = 'T');
+--   - pct02_: flood_band = '0.2 PCT' (shaded X, including levee areas, which
+--     FEMA maps as shaded X);
+--   - out_: flood_band = 'OUTSIDE', outside both: minimal-hazard X and points
+--     in no FEMA polygon.
+--   The 0.2% annual-chance ("500-year") extent is sfha_ plus pct02_. The three
+--   bands together are every structure that passes the filters above, because
+--   flood_band is never NULL.
 --
--- WHY OUTSIDE-SFHA STRUCTURES GET THEIR OWN COLUMNS (design, verbatim):
---   structures outside the SFHA are kept, not dropped, as their own columns.
---   They can still flood in larger storms, but they are not covered by FEMA
---   flood insurance requirements. The gauges in these subbasins matter for
---   storms whose impacts reach beyond the SFHA.
+-- WHY THE NON-SFHA BANDS GET THEIR OWN COLUMNS (design, verbatim): structures
+--   outside the SFHA are kept, not dropped, as their own columns. They can
+--   still flood in larger storms, but they are not covered by FEMA flood
+--   insurance requirements. The gauges in these subbasins matter for storms
+--   whose impacts reach beyond the SFHA.
 --
 -- Reads lake tables only. Counts and sums only, so no measuring in
 -- measure_crs. Sums are BIGINT (counts, population) or DOUBLE (values).
@@ -59,16 +67,21 @@ WITH g AS (
 ),
 s AS (
   SELECT huc12,
-         count(*) FILTER (WHERE fema_sfha = 'T') AS n_struct_in_sfha,
-         sum(val_struct) FILTER (WHERE fema_sfha = 'T') AS val_struct_in_sfha,
-         sum(val_cont) FILTER (WHERE fema_sfha = 'T') AS val_cont_in_sfha,
-         sum(pop2amu65 + pop2amo65) FILTER (WHERE fema_sfha = 'T') AS pop_night_in_sfha,
-         sum(pop2pmu65 + pop2pmo65) FILTER (WHERE fema_sfha = 'T') AS pop_day_in_sfha,
-         count(*) FILTER (WHERE fema_sfha IS DISTINCT FROM 'T') AS n_struct_out_sfha,
-         sum(val_struct) FILTER (WHERE fema_sfha IS DISTINCT FROM 'T') AS val_struct_out_sfha,
-         sum(val_cont) FILTER (WHERE fema_sfha IS DISTINCT FROM 'T') AS val_cont_out_sfha,
-         sum(pop2amu65 + pop2amo65) FILTER (WHERE fema_sfha IS DISTINCT FROM 'T') AS pop_night_out_sfha,
-         sum(pop2pmu65 + pop2pmo65) FILTER (WHERE fema_sfha IS DISTINCT FROM 'T') AS pop_day_out_sfha
+         count(*) FILTER (WHERE flood_band = 'SFHA') AS sfha_n_struct,
+         sum(val_struct) FILTER (WHERE flood_band = 'SFHA') AS sfha_val_struct,
+         sum(val_cont) FILTER (WHERE flood_band = 'SFHA') AS sfha_val_cont,
+         sum(pop2amu65 + pop2amo65) FILTER (WHERE flood_band = 'SFHA') AS sfha_pop_night,
+         sum(pop2pmu65 + pop2pmo65) FILTER (WHERE flood_band = 'SFHA') AS sfha_pop_day,
+         count(*) FILTER (WHERE flood_band = '0.2 PCT') AS pct02_n_struct,
+         sum(val_struct) FILTER (WHERE flood_band = '0.2 PCT') AS pct02_val_struct,
+         sum(val_cont) FILTER (WHERE flood_band = '0.2 PCT') AS pct02_val_cont,
+         sum(pop2amu65 + pop2amo65) FILTER (WHERE flood_band = '0.2 PCT') AS pct02_pop_night,
+         sum(pop2pmu65 + pop2pmo65) FILTER (WHERE flood_band = '0.2 PCT') AS pct02_pop_day,
+         count(*) FILTER (WHERE flood_band = 'OUTSIDE') AS out_n_struct,
+         sum(val_struct) FILTER (WHERE flood_band = 'OUTSIDE') AS out_val_struct,
+         sum(val_cont) FILTER (WHERE flood_band = 'OUTSIDE') AS out_val_cont,
+         sum(pop2amu65 + pop2amo65) FILTER (WHERE flood_band = 'OUTSIDE') AS out_pop_night,
+         sum(pop2pmu65 + pop2pmo65) FILTER (WHERE flood_band = 'OUTSIDE') AS out_pop_day
   FROM lake.structures_master
   WHERE in_aoi AND NOT is_phantom AND huc12 IS NOT NULL
   GROUP BY huc12
@@ -76,16 +89,21 @@ s AS (
 SELECT h.huc12, h.name, h.areasqkm,
        coalesce(g.n_gauges_stream, 0)::BIGINT AS n_gauges_stream,
        coalesce(g.n_gauges_coastal, 0)::BIGINT AS n_gauges_coastal,
-       coalesce(s.n_struct_in_sfha, 0)::BIGINT AS n_struct_in_sfha,
-       coalesce(s.val_struct_in_sfha, 0)::DOUBLE AS val_struct_in_sfha,
-       coalesce(s.val_cont_in_sfha, 0)::DOUBLE AS val_cont_in_sfha,
-       coalesce(s.pop_night_in_sfha, 0)::BIGINT AS pop_night_in_sfha,
-       coalesce(s.pop_day_in_sfha, 0)::BIGINT AS pop_day_in_sfha,
-       coalesce(s.n_struct_out_sfha, 0)::BIGINT AS n_struct_out_sfha,
-       coalesce(s.val_struct_out_sfha, 0)::DOUBLE AS val_struct_out_sfha,
-       coalesce(s.val_cont_out_sfha, 0)::DOUBLE AS val_cont_out_sfha,
-       coalesce(s.pop_night_out_sfha, 0)::BIGINT AS pop_night_out_sfha,
-       coalesce(s.pop_day_out_sfha, 0)::BIGINT AS pop_day_out_sfha,
+       coalesce(s.sfha_n_struct, 0)::BIGINT AS sfha_n_struct,
+       coalesce(s.sfha_val_struct, 0)::DOUBLE AS sfha_val_struct,
+       coalesce(s.sfha_val_cont, 0)::DOUBLE AS sfha_val_cont,
+       coalesce(s.sfha_pop_night, 0)::BIGINT AS sfha_pop_night,
+       coalesce(s.sfha_pop_day, 0)::BIGINT AS sfha_pop_day,
+       coalesce(s.pct02_n_struct, 0)::BIGINT AS pct02_n_struct,
+       coalesce(s.pct02_val_struct, 0)::DOUBLE AS pct02_val_struct,
+       coalesce(s.pct02_val_cont, 0)::DOUBLE AS pct02_val_cont,
+       coalesce(s.pct02_pop_night, 0)::BIGINT AS pct02_pop_night,
+       coalesce(s.pct02_pop_day, 0)::BIGINT AS pct02_pop_day,
+       coalesce(s.out_n_struct, 0)::BIGINT AS out_n_struct,
+       coalesce(s.out_val_struct, 0)::DOUBLE AS out_val_struct,
+       coalesce(s.out_val_cont, 0)::DOUBLE AS out_val_cont,
+       coalesce(s.out_pop_night, 0)::BIGINT AS out_pop_night,
+       coalesce(s.out_pop_day, 0)::BIGINT AS out_pop_day,
        h.geometry
 FROM lake.silver_usgs_wbd_huc12 h
 LEFT JOIN g ON g.huc12 = h.huc12
