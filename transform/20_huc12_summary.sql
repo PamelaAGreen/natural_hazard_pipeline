@@ -40,6 +40,12 @@
 --   FEMA polygon), so inside + outside is every structure that passes the
 --   filters above.
 --
+-- WHY OUTSIDE-SFHA STRUCTURES GET THEIR OWN COLUMNS (design, verbatim):
+--   structures outside the SFHA are kept, not dropped, as their own columns.
+--   They can still flood in larger storms, but they are not covered by FEMA
+--   flood insurance requirements. The gauges in these subbasins matter for
+--   storms whose impacts reach beyond the SFHA.
+--
 -- Reads lake tables only. Counts and sums only, so no measuring in
 -- measure_crs. Sums are BIGINT (counts, population) or DOUBLE (values).
 CREATE OR REPLACE TABLE lake.huc12_summary AS
