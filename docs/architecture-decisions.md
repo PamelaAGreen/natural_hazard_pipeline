@@ -33,6 +33,16 @@ Format: `box → stated why`, recorded verbatim.
 - Querying the lake, DuckDB (CLI and UI) with DuckLake → "it runs locally, reads GeoParquet directly, and has spatial functions."
 - Overall → "Honestly, the engines came from the course; the reasons above are what I learned about why they fit."
 
+## Engine for the spatial joins
+
+Date: 2026-11-10
+State: current (the structures × HUC12 join in transform 10)
+
+- Spatial joins, DuckDB → "DuckDB. SedonaDB was about 6x faster, but the join takes under 3 seconds either way, which doesn't matter for a nightly job. Keeping one engine keeps the transforms simple: plain SQL files that read lake tables by name."
+- Benchmark → structures × HUC12 point-in-polygon: 500,844 points, ST_Within 76 HUC12 polygons, LEFT JOIN. Both engines read the same GeoParquet exports. Median of 3 fresh runs: DuckDB 1.5.6 2.58 s, SedonaDB 0.5.0 0.43 s. Identical results: 500,844 rows and the same huc12 for every fd_id. Run on an Apple M1 Pro (10 cores, 16 GB).
+- When to revisit → "I'd revisit SedonaDB if a join gets slow, for example one against many complex flood polygons."
+- Limits → "It tested one join only, points against 76 polygons. It didn't test a polygon-to-polygon join or a join against many complex polygons like the FEMA zones, where Harris showed a much bigger gap. The structures file wasn't Hilbert-sorted and the bbox prefilter wasn't used, so both times could be faster."
+
 ## Delivery
 - Consumer → "Nothing consumes it yet, apart from me running ad hoc queries in the DuckDB UI." Intentions, not built: "the data foundation for future modelling and possibly a web map."
 
