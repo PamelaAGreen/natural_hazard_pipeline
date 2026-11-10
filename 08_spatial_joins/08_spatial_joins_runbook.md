@@ -486,9 +486,10 @@ Most of the step was committed prompt by prompt:
 | `254bb0a` | Architecture decisions: engine for spatial joins | the engine choice in `docs/architecture-decisions.md` |
 | `8230b92` | Structures master: 0.2% annual-chance flood band | `fema_subty` and `flood_band` |
 | `fb40c0d` | HUC12 summary: SFHA, 0.2% band and outside | the three bands |
-| this commit | Docs: spatial joins step | this folder and the top-level README |
+| `7db372c` | Docs: spatial joins step | this folder and the top-level README |
+| `a81211d` | Docs: bring earlier steps up to date with the spatial joins | pointers and dated updates in the earlier step docs, the decisions doc and the diagram |
 
-I push from Source Control.
+Each commit was pushed from Claude Code.
 
 ---
 

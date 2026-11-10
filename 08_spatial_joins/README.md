@@ -168,7 +168,7 @@ in a fresh process; medians:
 Identical results: 500,844 rows from each, 500,844 distinct `fd_id`, and 0
 `fd_id` with a different `huc12`. Apple M1 Pro, 10 cores, 16 GB. The structures
 file is sorted by `fd_id`, not Hilbert-sorted, and the bbox prefilter was not
-used. I wrote no winner; the gap is about 6x.
+used. The gap is about 6x; the engine decision is under Decisions.
 
 **Counts by flood band** (`in_aoi`, not `is_phantom`, `lake.structures_master`):
 
@@ -234,11 +234,11 @@ Counting stream and coastal together, 4 of the 53 SFHA HUC12s and 4 of the 46
 - **Repeat runs in one process lied.** The first SedonaDB run took 0.727 s and
   the next two 0.050 s and 0.045 s, about 15x faster, which looked like caching.
   DuckDB's repeats were flat. Time fresh processes, and print every run.
-- **A write-up can add numbers wrong while the data is right.** I wrote the
-  all-rows SFHA count as 13,942; the zone rows add to 13,950, and so does the
-  band. The breakdown then seemed to total 500,836, not 500,844, which sent me
-  looking for 8 missing structures that were never missing. Compute totals by
-  query, never by hand.
+- **A write-up can add numbers wrong while the data is right.** The agent's
+  write-up gave the all-rows SFHA count as 13,942; the zone rows add to 13,950,
+  and so does the band. The breakdown then seemed to total 500,836, not 500,844.
+  I asked for the check, and the 8 "missing" structures were never missing.
+  Compute totals by query, never by hand.
 - **The transform skip works both ways.** Promoting `flood_band` into
   `structures_master` rebuilt it (snapshot 43), and `huc12_summary` rebuilt too
   (44), because its input table changed though its SQL did not. Promoting the
