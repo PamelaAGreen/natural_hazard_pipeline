@@ -1,6 +1,7 @@
 -- transform/10_structures_master.sql
 -- WHAT: one row per NSI structure (grain key: fd_id), with its nearest
---   Overture building. Every NSI point is kept; nothing is dropped.
+--   Overture building, the HUC12 it sits in, and its NSI population counts.
+--   Every NSI point is kept; nothing is dropped.
 --
 -- MATCHING (design, verbatim):
 --   Each point gets its nearest Overture building, measured in measure_crs
@@ -28,6 +29,14 @@
 --   in_aoi       true when the structure's county (the first 5 digits of
 --                cbfips) is one of the county_fips in configs/_aoi.yaml,
 --                false otherwise; never NULL
+--   huc12        12-digit code of the USGS watershed (HUC12) polygon the point
+--                falls in (lake.silver_usgs_wbd_huc12); NULL if it falls in none
+--   pop2amu65    NSI estimated people in the structure at 2 AM (night), under 65
+--   pop2amo65    NSI estimated people in the structure at 2 AM (night), 65 and over
+--   pop2pmu65    NSI estimated people in the structure at 2 PM (day), under 65
+--   pop2pmo65    NSI estimated people in the structure at 2 PM (day), 65 and over
+--                (u65 = under 65, o65 = 65 and over; the four are carried from
+--                NSI as they are)
 --   geometry     carried from NSI as it is
 --   Phantoms are flagged, not dropped.
 --
@@ -75,6 +84,24 @@
 --   structures near the border fall inside a Rhode Island FEMA polygon and
 --   have a zone. in_aoi true with a NULL fema_zone is the 10 genuine gaps.
 --
+-- HUC12 (design, verbatim): the watershed comes from the HUC12 polygon the NSI
+--   point falls in, by ST_Within on the point (a containment test, so it is run
+--   in the stored 4326, like FEMA). One point, so one watershed. There is NO
+--   tie rule: HUC12 polygons do not overlap (checked at design time: of 193
+--   touching pairs, only 2 had any overlap, the largest 0.2 m2), so a point can
+--   match at most one polygon, and at design time every structure fell in
+--   exactly one (361,817 in_aoi, 139,027 not). A LEFT JOIN keeps every
+--   structure; a point in no HUC12 gets a NULL huc12. ST_Within is false for a
+--   point exactly on a polygon edge, which would also give NULL; none did.
+--
+-- POPULATION (design, verbatim): pop2amu65, pop2amo65, pop2pmu65 and pop2pmo65
+--   come from lake.silver_usace_nsi_structures, the same row as the structure
+--   (fd_id is unique there), so they are carried in the nsi step and need no
+--   second join. 2 AM is the night population, 2 PM the day population; u65 is
+--   under 65, o65 is 65 and over. No NULLs at design time. At design time the
+--   in_aoi totals were 2 AM: 932,301 under 65 and 203,933 over; 2 PM: 897,999
+--   under and 196,934 over.
+--
 -- near_m = 20 m, fixed. About the 98th percentile (21.2 m) of distances for
 -- points with a real footprint id (ftprntid not starting with 'none',
 -- measured over the 492,336 that have a building within 100 m); beyond it,
@@ -90,7 +117,8 @@ WITH params AS (
   SELECT 20.0 AS near_m, 100.0 AS search_m, 250.0 AS cell_m
 ),
 nsi AS (
-  SELECT fd_id, ftprntid, cbfips, occtype, val_struct, val_cont, found_ht, num_story, firmzone, geometry,
+  SELECT fd_id, ftprntid, cbfips, occtype, val_struct, val_cont, found_ht, num_story, firmzone,
+         pop2amu65, pop2amo65, pop2pmu65, pop2pmo65, geometry,
          ST_Transform(geometry, 'EPSG:4326', 'EPSG:5070', always_xy := true) AS g
   FROM lake.silver_usace_nsi_structures
 ),
@@ -147,6 +175,14 @@ fz AS (      -- the FEMA polygon each point falls in; most hazardous wins
                           WHEN regexp_matches(FLD_ZONE, '^A(E|H|O|R|99)?$') THEN 2
                           ELSE 3 END,
                      FLD_AR_ID) = 1
+),
+hz AS (      -- the HUC12 polygon each point falls in (no overlaps, so at most one)
+  SELECT n.fd_id, h.huc12
+  FROM nsi n
+  JOIN lake.silver_usgs_wbd_huc12 h
+    ON h.bbox.xmin <= ST_X(n.geometry) AND h.bbox.xmax >= ST_X(n.geometry)
+   AND h.bbox.ymin <= ST_Y(n.geometry) AND h.bbox.ymax >= ST_Y(n.geometry)
+   AND ST_Within(n.geometry, h.geometry)
 )
 SELECT n.fd_id,
        CASE WHEN b.d <= p.near_m THEN b.building_id END AS building_id,
@@ -156,9 +192,12 @@ SELECT n.fd_id,
        n.occtype, n.val_struct, n.val_cont, n.found_ht, n.num_story, n.firmzone,
        fz.fema_zone, fz.fema_sfha,
        coalesce(left(n.cbfips, 5) IN ('44001', '44003', '44005', '44007', '44009'), false) AS in_aoi,
+       hz.huc12,
+       n.pop2amu65, n.pop2amo65, n.pop2pmu65, n.pop2pmo65,
        n.geometry
 FROM nsi n
 CROSS JOIN params p
 LEFT JOIN best b USING (fd_id)
 LEFT JOIN fz ON fz.fd_id = n.fd_id
+LEFT JOIN hz ON hz.fd_id = n.fd_id
 ORDER BY n.fd_id;
