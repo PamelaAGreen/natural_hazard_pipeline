@@ -574,7 +574,7 @@ Most of the step was committed prompt by prompt:
 | `7db372c` | Docs: spatial joins step | this folder and the top-level README |
 | `a81211d` | Docs: bring earlier steps up to date with the spatial joins | pointers and dated updates in the earlier step docs, the decisions doc and the diagram |
 | `aef77a8` | Transform: HUC12 occupancy by flood band | `transform/30_huc12_occupancy.sql`, `lake.huc12_occupancy` |
-| this commit | Docs: HUC12 occupancy table | Prompt 9, the results and the gold table in this folder, the diagram and the top-level README |
+| `a851bfd` | Docs: HUC12 occupancy table | Prompt 9, the results and the gold table in this folder, the diagram and the top-level README |
 
 Each commit was pushed from Claude Code.
 
