@@ -3,6 +3,9 @@ name: 05-run-the-gate
 description: Enforce the contracts - run the fixed DuckDB checks for every contract YAML, print one pass/fail table, quarantine offending rows, exit nonzero on any violation. Use when the user says "run the gate," "check the contracts," "validate silver," or before any lake refresh. Creates checks.sh once; after that it's one command.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+Adapted by Pamela Green to run for any area of interest (Rhode Island is the worked example).
+
 # Run the Gate
 
 Contracts without enforcement are wishes. This skill turns each

@@ -245,3 +245,7 @@ docs; I directed the work and reviewed and approved each change.
 The course structure, skills and the original scripts come from
 [Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/).
 The data comes from the public sources listed above.
+
+All 24 skills in `.claude/skills/` come from Matt Forrest's
+[SpatialLab pipelines roadmap](https://forrest.nyc/go/spatial-lab/). 11 of them
+were adapted, and each skill says at the top whether it was.

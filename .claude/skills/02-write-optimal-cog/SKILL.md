@@ -3,6 +3,8 @@ name: 02-write-optimal-cog
 description: Convert a GeoTIFF or other raster into an optimal Cloud-Optimized GeoTIFF using the card's decisions - block size, overviews, compression, NODATA - then verify the layout with gdalinfo. Use when the user says "make this a COG," "optimize this raster," or "write optimal COG." One raster per task.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+
 # Write Optimal COG
 
 Format work only: this skill applies a fixed gdal_translate recipe to a

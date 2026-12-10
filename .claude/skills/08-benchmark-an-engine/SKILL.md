@@ -3,6 +3,8 @@ name: 08-benchmark-an-engine
 description: Run the same spatial join in a second engine (SedonaDB, optionally PostGIS) and produce an honest comparison table - identical inputs, conditions printed, no winner declared without context. Use when the user says "benchmark it," "try SedonaDB," "compare engines," or "leaderboard time." The user reads the numbers; the skill only makes them comparable.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+
 # Benchmark an Engine
 
 The point is not crowning an engine. It's proving the week's two

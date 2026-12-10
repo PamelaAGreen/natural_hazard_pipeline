@@ -3,6 +3,8 @@ name: 04-stand-up-prefect
 description: One-time Prefect setup - install it, start the local server, confirm the UI, and point the profile at it. Use when the user says "install prefect," "stand up prefect," "set up the prefect server," or when 04-schedule-with-prefect finds no working Prefect. Environment only; writes no flows.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+
 # Stand Up Prefect
 
 One-time environment setup so the scheduling skill has something to

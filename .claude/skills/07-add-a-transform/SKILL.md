@@ -3,6 +3,9 @@ name: 07-add-a-transform
 description: Add a transform to the pipeline as a numbered SQL file - plain DuckDB SQL in transform/, run in order by transform.sh, writing derived tables into the lake. Use when the user says "add a transform," "build the parcel master," "derive a table," or "join X to Y as a new table." One transform per task; the user designs the table, the skill wires the convention.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+Adapted by Pamela Green to run for any area of interest (Rhode Island is the worked example).
+
 # Add a Transform
 
 Transforms are where derived truth gets built: tables made FROM other

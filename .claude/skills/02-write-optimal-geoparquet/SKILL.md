@@ -3,6 +3,9 @@ name: 02-write-optimal-geoparquet
 description: Take a bronze vector file and write the optimized silver version - CRS unified to the card's silver CRS, Hilbert-sorted, zstd, bbox column, sized row groups - then prove the improvement. Use when the user says "optimize [file]," "write optimal geoparquet," "sort the buildings," or "build silver from bronze [source]." One file per task.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+Adapted by Pamela Green to run for any area of interest (Rhode Island is the worked example).
+
 # Write Optimal GeoParquet
 
 Bronze stays a raw carbon copy. This skill writes the optimized copy to

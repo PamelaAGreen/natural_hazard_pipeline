@@ -3,6 +3,8 @@ name: 06-defend-the-architecture
 description: Red-team the user's architecture diagram - ask the hard questions a senior reviewer would, one at a time, and score how the answers hold up. Use when the user says "challenge my architecture," "review my diagram," "defend the boxes," or after 06-draw-the-architecture produces a diagram. The agent questions; it never redesigns. The user's answers are the exercise.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+
 # Defend the Architecture
 
 The cold test this week is defending every box out loud. This skill is

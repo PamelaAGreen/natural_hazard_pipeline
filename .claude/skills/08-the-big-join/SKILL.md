@@ -3,6 +3,8 @@ name: 08-the-big-join
 description: Join every parcel/building to the flood zones as a transform - correct predicate, left-join discipline, grain check, and an SFHA sanity band. Use when the user says "the big join," "attach flood zones," "hazard enrichment," or "join X to the zones." Pure DuckDB through the week 7 transform convention; the user picks the predicate and defends it.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+
 # The Big Join
 
 Metro-scale spatial joins are laptop work in 2026 — IF the layout from

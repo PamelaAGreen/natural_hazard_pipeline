@@ -3,6 +3,9 @@ name: 04-schedule-with-cron
 description: Wrap the existing pipeline commands in one run script and schedule it nightly with cron - rung one of orchestration. Use when the user says "schedule the pipeline," "set up cron," "run this nightly," or "automate the ingest the simple way." Creates run_nightly.sh, a logs/ convention, and one crontab line. Never rewrites pipeline logic.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+Adapted by Pamela Green to run for any area of interest (Rhode Island is the worked example).
+
 # Schedule with Cron
 
 Cron is a scheduler and nothing else: something fires, your script runs.

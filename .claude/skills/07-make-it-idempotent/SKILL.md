@@ -3,6 +3,8 @@ name: 07-make-it-idempotent
 description: Audit every step of the nightly run for idempotency and prove it with the double-run test - run everything twice, demand identical state. Use when the user says "make it idempotent," "audit the pipeline," "is this safe to re-run," or "double-run test." Classifies steps, fixes only the unsafe ones, proves the result with checksums.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+
 # Make It Idempotent
 
 Idempotent: run it twice, get the same state. No dupes, no drift. This

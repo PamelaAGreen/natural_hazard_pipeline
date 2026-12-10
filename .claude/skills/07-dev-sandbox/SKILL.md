@@ -3,6 +3,8 @@ name: 07-dev-sandbox
 description: Test a transform against dev tables before it touches the real ones - write to a dev_ prefix, compare, promote or throw away. Use when the user says "try this safely," "dev version," "test the transform first," or is changing a transform that downstream things already read. The lightest possible dev/prod separation.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+
 # Dev Sandbox
 
 Dev/prod separation without a second environment: the sandbox is a

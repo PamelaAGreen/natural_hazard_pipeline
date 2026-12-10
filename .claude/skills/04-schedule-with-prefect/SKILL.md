@@ -3,6 +3,9 @@ name: 04-schedule-with-prefect
 description: Wrap the same pipeline in a Prefect flow - tasks with retries, a cron schedule, run history in a UI, and visible failures. Rung two of orchestration. Use when the user says "set up prefect," "give the pipeline retries," "I want to see my runs," or has outgrown the cron marker-file. Wraps existing commands; never rewrites them.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+Adapted by Pamela Green to run for any area of interest (Rhode Island is the worked example).
+
 # Schedule with Prefect
 
 Same three primitives as cron — scheduler, compute, state — but now

@@ -3,6 +3,8 @@ name: 01-add-a-pipeline
 description: Create a new ingest pipeline by writing a YAML config. Use when the user says "add a source," "new pipeline," "ingest [dataset]," or names a dataset that has no config in configs/ yet. The config is the whole pipeline definition; no code gets written by this skill.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+
 # Add a Pipeline
 
 A pipeline here is a YAML file. This skill writes that file and nothing else.

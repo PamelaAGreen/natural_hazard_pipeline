@@ -3,6 +3,8 @@ name: 03-time-travel
 description: Inspect snapshot history, query a table as it was at a past snapshot, and roll a table back to a previous state. Use when the user says "what changed," "show snapshots," "query as of," "the refresh broke it," or "roll back [table]." The undo button the catalog bought us.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+
 # Time Travel and Rollback
 
 Every commit to the lake created a snapshot. This skill reads that

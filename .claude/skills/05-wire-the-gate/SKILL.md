@@ -3,6 +3,8 @@ name: 05-wire-the-gate
 description: Insert the contract gate into the nightly run so bad data can never reach the lake - checks.sh added between optimize and refresh in both run_nightly.sh and the Prefect flow. Use when the user says "wire the gate," "add checks to the nightly run," or after contracts exist and the gate runs green manually. Placement only; changes no checks and no pipeline logic.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+
 # Wire the Gate
 
 The gate exists (05-run-the-gate); this skill puts it in the path.

@@ -3,6 +3,8 @@ name: 06-draw-the-architecture
 description: Interview the user through designing their data architecture, then render THEIR decisions as a Mermaid diagram and a decision log. Use when the user says "draw my architecture," "architecture diagram," "map my system," or "help me design the data layer." The agent is the scribe, never the architect - it asks, records, and renders; it never proposes a design.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+
 # Draw the Architecture
 
 This week the judgment is the skill, so the roles are inverted: the

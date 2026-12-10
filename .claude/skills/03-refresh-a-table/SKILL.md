@@ -3,6 +3,9 @@ name: 03-refresh-a-table
 description: Atomically reload one catalog table from its rebuilt silver file, creating a new snapshot. Use when the user says "refresh [table]," "reload the census tracts," "new data landed, update the lake," or after a week 1 pipeline plus week 2 optimization has produced a newer silver file. One table per task.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+Adapted by Pamela Green to run for any area of interest (Rhode Island is the worked example).
+
 # Refresh a Table
 
 The weekly rhythm once a catalog exists: pipelines rebuild bronze,

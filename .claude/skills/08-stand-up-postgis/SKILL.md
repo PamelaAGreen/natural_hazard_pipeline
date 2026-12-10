@@ -3,6 +3,8 @@ name: 08-stand-up-postgis
 description: One-time setup of the transactional side - PostGIS in Docker, seeded with a synthetic building-inspections table, so config 09's CDC pipeline has a source. Use when the user says "stand up postgis," "set up the OLTP," "seed the inspections," or when config 09 fails for lack of a database. Environment only; mirrors 04-stand-up-prefect.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+
 # Stand Up PostGIS
 
 The architecture from week 6 has a transactional zone; today it gets

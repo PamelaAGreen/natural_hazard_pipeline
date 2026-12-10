@@ -3,6 +3,8 @@ name: 03-set-up-ducklake
 description: One-time setup - create a DuckLake catalog and register the existing silver vector layers as named tables. Use when the user says "set up the catalog," "add ducklake," "catalog my silver layers," or "give my tables names." Runs once per repo; after this, everything queries tables by name instead of file paths.
 ---
 
+Source: Matt Forrest, SpatialLab pipelines roadmap (https://forrest.nyc/go/spatial-lab/).
+
 # Set Up DuckLake
 
 The silver layer from week 2 is files at paths. This skill puts a
