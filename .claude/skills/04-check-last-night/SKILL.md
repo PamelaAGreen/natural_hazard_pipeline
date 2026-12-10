@@ -53,7 +53,7 @@ curl -s -X POST http://127.0.0.1:4200/api/flow_runs/filter -H 'Content-Type: app
   -d '{"flows":{"name":{"any_":["nightly-ri"]}},"flow_runs":{"state":{"type":{"any_":["COMPLETED","FAILED","CRASHED","RUNNING"]}}},"sort":"START_TIME_DESC","limit":5}' \
   | jq -r '.[] | [.name, .state_name, .expected_start_time, .start_time, (.total_run_time|floor|tostring + "s"), .id] | @tsv'
 
-# That run's tasks, in order (ingest, optimize, contract gate, refresh lake)
+# That run's tasks, in order (ingest, optimize, contract gate, refresh lake, transform)
 curl -s -X POST http://127.0.0.1:4200/api/task_runs/filter -H 'Content-Type: application/json' \
   -d '{"flow_runs":{"id":{"any_":["<flow run id>"]}},"sort":"EXPECTED_START_TIME_ASC"}' \
   | jq -r '.[] | [.name, .state_name, (.total_run_time|floor|tostring + "s"), ("attempts=" + (.run_count|tostring))] | @tsv'
@@ -78,11 +78,16 @@ Or the UI at http://localhost:4200, filtered to the `nightly-ri` flow.
 
 ## The three possible verdicts (always exactly one)
 
-- GREEN: the 2:00 AM `nightly-ri` run started on time and all four tasks
-  Completed. One line, done.
-- FAILED: ran, went red at a named task (ingest, optimize, contract gate or
-  refresh lake). Evidence attached, no repairs. A red `contract gate` means
-  a promise was broken and the lake was not touched.
+- GREEN: the 2:00 AM `nightly-ri` run started on time and all five tasks
+  (ingest, optimize, contract gate, refresh lake, transform) Completed. One
+  line, done. A `transform` that skipped because its inputs were unchanged
+  still counts as GREEN: `transform.sh` exits 0 and prints "skipped" for each
+  transform it did not need to rebuild.
+- FAILED: ran, went red at a named task (ingest, optimize, contract gate,
+  refresh lake or transform). Evidence attached, no repairs. A red
+  `contract gate` means a promise was broken and the lake was not touched. A
+  red `transform` means the lake refresh had already completed but a derived
+  table was not rebuilt.
 - SILENT: didn't run at all. The scheduler or machine was down — often
   the most important verdict of the three, and the easiest to miss.
 
