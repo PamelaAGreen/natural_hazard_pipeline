@@ -2,7 +2,8 @@
 
 Join the structures to watersheds and flood zones with point-in-polygon
 joins, keep the grain, and summarize every watershed by flood band and
-gauges. Benchmark the join in a second engine. Builds on the spatial-joins
+gauges, then split the structures in each watershed and band by occupancy
+group. Benchmark the join in a second engine. Builds on the spatial-joins
 kit from [Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/).
 
 ## The idea
@@ -45,9 +46,11 @@ Used by this step (elsewhere in the repo):
 - `transform/10_structures_master.sql`: gained `huc12`, the four population
   columns, `fema_subty` and `flood_band`. Its header holds the design,
   verbatim.
-- `transform/20_huc12_summary.sql`: the new transform, one row per HUC12.
+- `transform/20_huc12_summary.sql`: a new transform, one row per HUC12.
   Its header holds the design, verbatim.
-- `transform.sh` (repo root): runs both, skipping one whose inputs have not
+- `transform/30_huc12_occupancy.sql`: a new transform, one row per HUC12, flood
+  band and occupancy group. Its header holds the design, verbatim.
+- `transform.sh` (repo root): runs all three, skipping one whose inputs have not
   changed.
 - `docs/architecture-decisions.md`: a new section, "Engine for the spatial
   joins".
@@ -115,6 +118,35 @@ Structures come from `structures_master`, only `in_aoi` and not
 its `flood_band`. The 500-year extent is `sfha_` plus `pct02_`. The three
 bands together are every structure that passes the filters.
 
+### `lake.huc12_occupancy`
+
+**One row per `huc12` × `flood_band` × `occ_group` (grain key: those three
+columns together).** Only combinations that exist get a row: 387 rows over 57
+HUC12s. It is long, not wide, and has no geometry; join it to `huc12_summary` on
+`huc12` to map it. 10 columns:
+
+| Columns | What they are |
+|---|---|
+| `huc12`, `flood_band` | as in `structures_master`; `flood_band` is `SFHA`, `0.2 PCT` or `OUTSIDE` |
+| `occ_group` | the base `occtype` code (the part before the first `-`, so `RES1-2SNB` is `RES1`) if it is one of the six below; otherwise `OTHER` |
+| `n_struct`, `val_struct`, `val_cont` | structure count and the sums of `val_struct` and `val_cont` |
+| `pop2amu65`, `pop2amo65`, `pop2pmu65`, `pop2pmo65` | sums of the NSI population: 2 AM and 2 PM, under 65 and 65 and over |
+
+| `occ_group` | What it is | Structures |
+|---|---|---|
+| `EDU1` | schools and libraries | 1,455 |
+| `RES6` | nursing homes | 160 |
+| `COM6` | hospitals | 91 |
+| `RES5` | dormitories and prisons | 29 |
+| `RES2` | manufactured homes | 1,489 |
+| `GOV2` | emergency response | 188 |
+| `OTHER` | everything else (25 other base codes) | 357,119 |
+
+Source and filters: `structures_master` only, `in_aoi` and not `is_phantom`
+(and a non-NULL `huc12`, which removes nothing: 0 NULLs), with no new spatial
+join. The six groups do not overlap, so for each HUC12 and band the groups add
+up to the `huc12_summary` totals.
+
 ## Decisions
 
 **No tie rule.** The HUC12s do not overlap (193 touching pairs, 2 with any
@@ -153,6 +185,27 @@ flood polygons. Recorded in `docs/architecture-decisions.md`.
 band and the three-band summary each went to a `lake.dev_*` table first, were
 compared with the real table, and were promoted only after a "promote". Each dev
 table was dropped.
+
+**The occupancy table is long, not wide.** The grain is `huc12` × `flood_band` ×
+`occ_group`. A new group becomes new rows, not new columns, so the table keeps
+its shape; a wide table would need six groups × three bands × the measures,
+and a column more for each new group. `huc12_summary` stays the wide table, one
+row per HUC12.
+
+**The six groups.** These six groups were chosen because they are likely to
+hold people who are more vulnerable in a flood: children and staff at schools,
+elderly residents of nursing homes, hospital patients, people in dormitories and
+prisons, residents of manufactured homes, and the emergency responders a flood
+response depends on. Everything else is `OTHER`, so every structure has a group,
+and the six do not overlap.
+
+**`EDU1` population is reported by age, not as children.** Its population
+includes staff, so the table keeps under 65 and 65 and over, like every other
+group, and does not call the first one children.
+
+**The NSI `students` and disability fields are not used.** `students` is
+inconsistent across school buildings, and the disability fields are county rates
+that do not fit HUC12 boundaries.
 
 ## Results
 
@@ -228,6 +281,92 @@ Counting stream and coastal together, 4 of the 53 SFHA HUC12s and 4 of the 46
 - **Day population in the 0.2% band** (56,418) is higher than night (38,920).
   In the SFHA it is also higher (34,281 against 31,758); outside both bands it
   is lower (1,002,632 against 1,061,293).
+
+**Occupancy by flood band** (`lake.huc12_occupancy`, whole AOI). Population is
+the NSI estimate, 2 AM and 2 PM, under 65 (`u65`) and 65 and over (`o65`):
+
+| `occ_group` | `flood_band` | Structures | 2 AM u65 | 2 AM o65 | 2 PM u65 | 2 PM o65 |
+|---|---|---|---|---|---|---|
+| COM6 | SFHA | 4 | 0 | 0 | 0 | 0 |
+| COM6 | 0.2 PCT | 5 | 2 | 0 | 3 | 0 |
+| COM6 | OUTSIDE | 82 | 2,365 | 439 | 5,462 | 701 |
+| EDU1 | SFHA | 33 | 25 | 1 | 1,803 | 53 |
+| EDU1 | 0.2 PCT | 75 | 133 | 11 | 7,620 | 210 |
+| EDU1 | OUTSIDE | 1,347 | 2,641 | 135 | 193,789 | 4,976 |
+| GOV2 | SFHA | 14 | 9 | 2 | 177 | 22 |
+| GOV2 | 0.2 PCT | 13 | 9 | 1 | 178 | 20 |
+| GOV2 | OUTSIDE | 161 | 75 | 9 | 1,595 | 138 |
+| RES2 | SFHA | 298 | 199 | 127 | 58 | 101 |
+| RES2 | 0.2 PCT | 92 | 59 | 42 | 19 | 37 |
+| RES2 | OUTSIDE | 1,099 | 1,624 | 552 | 461 | 437 |
+| RES5 | 0.2 PCT | 1 | 437 | 77 | 465 | 78 |
+| RES5 | OUTSIDE | 28 | 2,618 | 387 | 3,905 | 458 |
+| RES6 | SFHA | 3 | 1 | 0 | 32 | 3 |
+| RES6 | 0.2 PCT | 4 | 4 | 0 | 109 | 9 |
+| RES6 | OUTSIDE | 153 | 170 | 413 | 3,481 | 796 |
+| OTHER | SFHA | 13,498 | 24,721 | 6,673 | 25,081 | 6,951 |
+| OTHER | 0.2 PCT | 13,669 | 30,759 | 7,386 | 39,605 | 8,065 |
+| OTHER | OUTSIDE | 329,952 | 863,055 | 186,810 | 613,231 | 173,202 |
+
+RES5 has no SFHA row: none of its 29 structures is in the SFHA. **Reconciled:**
+for all 76 HUC12s and 3 bands (228 pairs), the sums over `occ_group` equal
+`huc12_summary` in `n_struct`, `val_struct`, `val_cont`, night and day
+population, with 0 differences. The groups add up to 360,531 structures.
+
+**Top 5 HUC12s by day population in the six groups, SFHA plus 0.2 PCT:**
+
+| HUC12 | Name | Structures | Day pop | Stream gauges |
+|---|---|---|---|---|
+| 010900040901 | Seekonk River-Providence River | 43 | 4,317 | 6 |
+| 010900030208 | Peters River-Blackstone River | 10 | 1,683 | 11 |
+| 010900040702 | Barrington River-Warren River | 15 | 1,413 | 3 |
+| 010900040502 | Woonasquatucket River | 7 | 639 | 11 |
+| 010900040609 | Pawtuxet River | 15 | 485 | 6 |
+
+In the 500-year extent, the six groups are 542 structures and 10,997 people by
+day, 12.1% of the 90,699 there.
+
+- **Manufactured homes sit in the SFHA far more than structures overall.** 298
+  of the 1,489 `RES2` structures are in the SFHA (20.0%), against 13,850 of
+  360,531 structures overall (3.8%): 5.2 times the share. In the 500-year extent
+  it is 26.2% against 7.7%.
+- **Nursing homes have few people in the NSI.** The 160 `RES6` structures have
+  588 people at 2 AM (175 under 65, 413 over), 2.6 people 65 and over per home
+  and 3.7 in all. A nursing home holds many more residents than that, so NSI
+  likely under-counts them. The age mix is plausible: 70.2% of `RES6` night
+  population is 65 and over, against 17.9% in every other group.
+- **The four hospitals in the SFHA have no population.** The 4 `COM6` structures
+  in the SFHA have 0 people at night and 0 by day, and the 5 in the 0.2 PCT band
+  have 2 and 3. The 82 outside have 2,804 at night and 6,163 by day. The 0 is
+  what NSI holds for those four, not a count of people.
+- **School population is a daytime figure.** `EDU1` has 2,946 people at 2 AM and
+  208,451 at 2 PM, 143 per school by day; it includes staff.
+
+## Limits of the data
+
+- **Purpose.** This project shows an agentic workflow built on public data. The
+  results are screening-level estimates, not a vetted risk assessment.
+- **NSI is for screening.** USACE says the NSI is for screening and regional
+  analysis, not for structure-level accuracy or regulatory decisions, and that it
+  is more reliable at larger scales. The results here are HUC12 totals for that
+  reason, and single structures should not be read as exact.
+- **Values are not market values.** They are depreciated replacement cost and
+  exclude land. A peer-reviewed comparison found that the NSI underestimates
+  structure values against local assessor data (Sanderson and Cox, 2023).
+- **Population is modeled.** It is a "most likely" estimate from census blocks
+  and LEHD worker data, and it leaves out shoppers, tourists and outdoor
+  populations. The `RES6` numbers are an example of where it falls short.
+- **Mobile homes may be undercounted.** USACE notes this, so the `RES2` share in
+  the SFHA may be an underestimate.
+- **Unrefined NSI can misclassify areas by priority.** Refining the locations
+  and attributes reduces this (Pollack et al., 2025, preprint).
+
+Sources:
+
+- [NSI frequently asked questions (USACE)](https://www.hec.usace.army.mil/confluence/nsi/technicalreferences/latest/frequently-asked-questions)
+- [NSI technical documentation (USACE)](https://www.hec.usace.army.mil/confluence/nsi/technicalreferences/latest/technical-documentation)
+- [Sanderson and Cox (2023), International Journal of Disaster Risk Reduction 93, 103755](https://par.nsf.gov/servlets/purl/10522015)
+- [Pollack et al. (2025), preprint](https://doi.org/10.2139/ssrn.5575271)
 
 ## Lessons
 

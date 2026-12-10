@@ -2,7 +2,8 @@
 
 The prompts I ran, in order. See `README.md` in this folder for the facts, the
 design and the results, and the headers of `transform/10_structures_master.sql`
-and `transform/20_huc12_summary.sql` for the design as recorded. The kit's
+`transform/20_huc12_summary.sql` and `transform/30_huc12_occupancy.sql` for the
+design as recorded. The kit's
 numbering is kept; the morning check is still to be added.
 
 Rhythm: paste one prompt at a time, read what comes back, and don't move on
@@ -465,6 +466,90 @@ transform 20 rebuilds (snapshot 47). The grain check passes (76 and 76), the
 bands total 360,531, the real table matches the dev table, the dev table is
 dropped and the commit is `fb40c0d`.
 
+## Prompt 9 — HUC12 occupancy by flood band
+
+```
+/07-add-a-transform
+
+transform/30_huc12_occupancy.sql, table lake.huc12_occupancy. Grain:
+one row per huc12 × flood_band × occ_group (grain key: those three
+columns together). Only combinations that exist get a row.
+
+Source: lake.structures_master only, no new spatial join. Same filters
+as huc12_summary: in_aoi and NOT is_phantom.
+
+occ_group: the base occtype code, the part before the first '-' (so
+RES1-2SNB is RES1). If the base code is EDU1, RES6, COM6, RES5, RES2
+or GOV2, occ_group is that code; everything else is OTHER.
+
+Columns: huc12, flood_band, occ_group, n_struct, val_struct, val_cont,
+pop2amu65, pop2amo65, pop2pmu65, pop2pmo65. No geometry; join to
+huc12_summary on huc12 to map it.
+
+Record in the header:
+- the grain and why the table is long, not wide (new groups become
+  rows, not columns);
+- what each occ_group is: EDU1 schools and libraries, RES6 nursing
+  homes, COM6 hospitals, RES5 dormitories and prisons, RES2
+  manufactured homes, GOV2 emergency response, OTHER everything else;
+- that the six groups don't overlap, so OTHER plus the six add up to
+  the huc12_summary totals for each HUC12 and band;
+- that EDU1 population includes staff, so it is reported as under and
+  over 65, not as children;
+- that the NSI students and disability fields are not used: students
+  is inconsistent across school buildings, and the disability fields
+  are county rates that don't fit HUC12 boundaries.
+
+Before building, show me the distinct base occtype codes with
+structure counts (same filters), and stop if any of the six groups
+has 0 structures.
+
+Then run ./transform.sh and show me:
+- the grain check (rows = distinct huc12, flood_band, occ_group);
+- by query, that for every huc12 and flood_band the sums over
+  occ_group equal huc12_summary: n_struct, val_struct, val_cont,
+  pop_night (pop2amu65 + pop2amo65) and pop_day (pop2pmu65 +
+  pop2pmo65), with the number of differences;
+- a table for the whole AOI: occ_group × flood_band, with n_struct
+  and the four population columns;
+- the top 5 HUC12s by day population (pop2pmu65 + pop2pmo65) in the
+  six vulnerable groups combined, in SFHA plus 0.2 PCT, with the
+  HUC12 name and n_gauges_stream.
+Compute every total by query, not by hand.
+
+Then commit and push transform/30_huc12_occupancy.sql with the message
+"Transform: HUC12 occupancy by flood band".
+```
+
+**Should happen:** the agent states its plan, then lists the base occtype codes
+before it writes anything: 31 distinct codes over the 360,531 structures that
+pass the filters, none NULL, and all six groups present (RES2 1,489, EDU1
+1,455, GOV2 188, RES6 160, COM6 91, RES5 29), so it goes on. It writes
+`transform/30_huc12_occupancy.sql` with the design in the header, reading only
+`lake.structures_master`. `./transform.sh` skips transforms 10 and 20 ("inputs
+unchanged") and builds `lake.huc12_occupancy` (snapshot 85). The checks:
+
+- **Grain:** 387 rows and 387 distinct `huc12`, `flood_band`, `occ_group`. 57
+  HUC12s have rows, the same 57 that have structures after the filters; the 154
+  OTHER rows cover all 57.
+- **Reconciliation:** over all 76 HUC12s and 3 bands (228 pairs), the sums over
+  `occ_group` differ from `huc12_summary` in 0 pairs for `n_struct`,
+  `val_struct`, `val_cont`, `pop_night` and `pop_day`, and no occupancy row has
+  no match in the summary. The groups add up to 360,531 structures.
+- **The AOI table:** 20 rows, `occ_group` by `flood_band`. RES5 has no SFHA row,
+  because none of its 29 structures is in the SFHA.
+- **The top 5** start with Seekonk River-Providence River: 4,317 people by day
+  in the six groups in the SFHA and 0.2 PCT, 43 structures, 6 stream gauges.
+
+My AOI-table query failed once, on an `ORDER BY` the aggregate did not allow;
+the agent said so and reran it. The table was not affected. Then it commits and
+pushes the one file as `aef77a8`.
+
+**Adaptation:** I said the filters are `in_aoi` and `NOT is_phantom`; the agent
+also kept `huc12 IS NOT NULL`, as `huc12_summary` does, and noted it in the
+header. `structures_master` has 0 NULL `huc12`, so it removes no row and the
+totals still match.
+
 ## The morning check
 
 To be added.
@@ -488,6 +573,8 @@ Most of the step was committed prompt by prompt:
 | `fb40c0d` | HUC12 summary: SFHA, 0.2% band and outside | the three bands |
 | `7db372c` | Docs: spatial joins step | this folder and the top-level README |
 | `a81211d` | Docs: bring earlier steps up to date with the spatial joins | pointers and dated updates in the earlier step docs, the decisions doc and the diagram |
+| `aef77a8` | Transform: HUC12 occupancy by flood band | `transform/30_huc12_occupancy.sql`, `lake.huc12_occupancy` |
+| this commit | Docs: HUC12 occupancy table | Prompt 9, the results and the gold table in this folder, the diagram and the top-level README |
 
 Each commit was pushed from Claude Code.
 
@@ -508,7 +595,9 @@ The grain checks, which must show `n_rows` equal to `keys`:
 duckdb -c "LOAD ducklake; LOAD spatial;
 ATTACH 'ducklake:data/catalog/groundwork.ducklake' AS lake (DATA_PATH 'data/lake/', READ_ONLY);
 SELECT count(*) AS n_rows, count(DISTINCT fd_id) AS keys FROM lake.structures_master;
-SELECT count(*) AS n_rows, count(DISTINCT huc12) AS keys FROM lake.huc12_summary;"
+SELECT count(*) AS n_rows, count(DISTINCT huc12) AS keys FROM lake.huc12_summary;
+SELECT (SELECT count(*) FROM lake.huc12_occupancy) AS n_rows,
+  (SELECT count(*) FROM (SELECT DISTINCT huc12, flood_band, occ_group FROM lake.huc12_occupancy)) AS keys;"
 ```
 
 Counts and `val_struct` by flood band, with the total from the same query:

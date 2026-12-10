@@ -21,7 +21,7 @@ flowchart LR
     BRONZE["Bronze: data/bronze/ - bronze_layer.parquet in native CRS, plus land cover raster"]
     SILVER["Silver: data/silver/ - silver_layer.parquet, EPSG:4326, repaired, Hilbert sorted, bbox column"]
     CATALOG["DuckLake catalog: data/catalog/groundwork.ducklake, data in data/lake/ - eight lake.silver_* tables"]
-    GOLD["Gold: lake.structures_master, lake.huc12_summary"]
+    GOLD["Gold: lake.structures_master, lake.huc12_summary, lake.huc12_occupancy"]
     BRONZE -->|"Optimize: scripts/02_optimize_silver.sh - DuckDB"| SILVER
     CATALOG -->|"Transform: transform.sh - DuckDB SQL"| GOLD
   end
