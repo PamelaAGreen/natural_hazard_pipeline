@@ -226,13 +226,13 @@ set there with the CRS settings (`silver_crs: EPSG:4326` for storage,
 | `04` | Census tracts, 2020 | `silver_census_tracts` |
 | `05` | USFS wildfire risk, county scores (Excel, the AOI counties) | no, a table with no silver layer; joins to config 06 |
 | `06` | TIGER counties (the AOI counties) | `silver_tiger_counties` |
-| `07`, `08` | Matt's raster examples | not run |
+| `07`, `08` | Landsat Heat Index & NOAA NCEI nClimGrid products | not run |
 | `09` | USGS stream gauge locations | `silver_usgs_gauge_locations` |
 | `10` | USGS gauge series catalog | no, a lookup for config 11 |
 | `11` | USGS daily gauge values, 2015 to now | `silver_usgs_gauge_daily` |
-| `12` | USACE National Structure Inventory | `silver_usace_nsi_structures` (by hand) |
-| `13` | USGS watersheds (WBD HUC12) | `silver_usgs_wbd_huc12` (by hand) |
-| `14` | MRLC land cover (raster) | no (by hand) |
+| `12` | USACE National Structure Inventory | `silver_usace_nsi_structures` |
+| `13` | USGS watersheds (WBD HUC12) | `silver_usgs_wbd_huc12` |
+| `14` | MRLC land cover (raster) | not run |
 
 ## How this was built
 
@@ -242,10 +242,7 @@ docs; I directed the work and reviewed and approved each change.
 
 ## Credits
 
-The course structure, skills and the original scripts come from
-[Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/).
 The data comes from the public sources listed above.
 
-All 24 skills in `.claude/skills/` come from Matt Forrest's
-[SpatialLab pipelines roadmap](https://forrest.nyc/go/spatial-lab/). 11 of them
-were adapted, and each skill says at the top whether it was.
+Original skills in `.claude/skills/` were modified from Matt Forrest's
+[SpatialLab pipelines roadmap](https://forrest.nyc/go/spatial-lab/) with additional skills and modifications made for this analysis.
