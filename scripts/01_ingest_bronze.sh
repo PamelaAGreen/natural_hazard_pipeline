@@ -82,9 +82,11 @@ if [[ -z "${USGS_API_KEY:-}" && -f .env ]]; then
   USGS_API_KEY="${USGS_API_KEY%\'}"; USGS_API_KEY="${USGS_API_KEY#\'}"
 fi
 
-# Every download: fail on HTTP errors, follow redirects, retry 3 times on
-# any error (connection resets too), no progress meter but errors shown
-CURL=(curl --fail -L -sS --retry 3 --retry-all-errors --retry-delay 10)
+# Every download: fail on HTTP errors, follow redirects, retry once on
+# any error (connection resets too), no progress meter but errors shown.
+# CURL_MAX_TIME, when set (ingest.sh sets it for the nightly run), caps the
+# seconds one try may take; unset means no cap, for big hand-run downloads.
+CURL=(curl --fail -L -sS --retry 1 --retry-all-errors --retry-delay 10 ${CURL_MAX_TIME:+--max-time "$CURL_MAX_TIME"})
 
 # DuckDB setup for S3 GeoParquet: spatial for geometry, httpfs for S3
 SETUP="INSTALL spatial; LOAD spatial; INSTALL httpfs; LOAD httpfs; SET s3_region = '${S3_REGION}';"

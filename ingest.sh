@@ -1,7 +1,16 @@
 #!/bin/sh
-# ingest.sh — nightly step 1: land bronze, one layer per line, in config
-# order. Each call stops the run on failure; a layer whose new file is
-# byte-identical to its bronze file is kept and logged as "unchanged".
+# ingest.sh — nightly step 1: land bronze, one layer at a time, in config
+# order. A layer whose new file is byte-identical to its bronze file is
+# kept and logged as "unchanged".
+#
+# A layer that fails does NOT stop the night. Its bronze file is left as
+# it was (01_ingest_bronze.sh never replaces bronze on failure), and the
+# other layers carry on. Layers that failed are then retried, only those,
+# RETRIES times, RETRY_WAIT seconds apart. If any layer still fails, the
+# run ends with
+#     INGEST PARTIAL: failed layers: <names>
+# and exit status 3, so nothing mistakes it for green. Any other nonzero
+# status would be a bug in this script.
 #
 # Run by hand, not nightly (large downloads that change yearly, or sources
 # that no longer change; the WBD service often returns 504s):
@@ -12,11 +21,34 @@
 set -e
 cd "$(dirname "$0")"
 
-scripts/01_ingest_bronze.sh overture_buildings
-scripts/01_ingest_bronze.sh fema_nfhl
-scripts/01_ingest_bronze.sh census_tracts
-scripts/01_ingest_bronze.sh usfs_wildfire
-scripts/01_ingest_bronze.sh tiger_counties
-scripts/01_ingest_bronze.sh usgs_gauge_locations
-scripts/01_ingest_bronze.sh usgs_gauge_series_catalog
-scripts/01_ingest_bronze.sh usgs_gauge_daily
+LAYERS="overture_buildings fema_nfhl census_tracts usfs_wildfire tiger_counties usgs_gauge_locations usgs_gauge_series_catalog usgs_gauge_daily"
+RETRIES=2
+RETRY_WAIT="${INGEST_RETRY_WAIT:-1500}"   # seconds; 1500 = 25 minutes (override only to test)
+
+# Seconds one curl try may take in this nightly run (a hung request, as on
+# Dec 16, would otherwise sit for 10 minutes). Hand runs leave it unset: no cap.
+CURL_MAX_TIME=300
+export CURL_MAX_TIME
+
+FAILED=""
+for L in $LAYERS; do
+  scripts/01_ingest_bronze.sh "$L" || FAILED="$FAILED $L"
+done
+
+TRY=0
+while [ -n "$FAILED" ] && [ "$TRY" -lt "$RETRIES" ]; do
+  TRY=$((TRY + 1))
+  echo "Layers failed:$FAILED. Retry $TRY of $RETRIES for those layers only, in $((RETRY_WAIT / 60)) minutes."
+  sleep "$RETRY_WAIT"
+  STILL=""
+  for L in $FAILED; do
+    scripts/01_ingest_bronze.sh "$L" || STILL="$STILL $L"
+  done
+  FAILED="$STILL"
+done
+
+if [ -n "$FAILED" ]; then
+  echo "INGEST PARTIAL: failed layers:$FAILED"
+  exit 3
+fi
+echo "INGEST OK: every layer landed"

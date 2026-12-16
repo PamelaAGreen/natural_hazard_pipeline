@@ -173,9 +173,13 @@ task failed, and the error. Then restore the config (confirm git diff
 on it is empty) and trigger it again so it ends green.
 ```
 
-**Should happen:** the `ingest` task retries twice (with 2-minute
-pauses), then turns red; the run page shows which task failed and why.
-Then a green run next to it.
+**Should happen:** as first built, the `ingest` task retried twice (with
+2-minute pauses), then turned red. Since Dec 16 `ingest.sh` retries only
+the failed layer itself (2 times, 25 minutes apart, see the README), the
+other layers still land, and every task finishes green; the run itself
+ends red with `DEGRADED: INGEST PARTIAL: failed layers: tiger_counties`.
+The run page shows the failed layer in the `ingest` log. Then a green run
+next to it.
 
 ## Prompt 7 — The morning habit
 
@@ -183,8 +187,10 @@ Then a green run next to it.
 /04-check-last-night
 ```
 
-**Should happen:** a one-line verdict first (GREEN, FAILED, or SILENT if
-the Mac slept), then the evidence. It's read-only; if it offers to fix
+**Should happen:** a one-line verdict first (GREEN, DEGRADED, FAILED, or
+SILENT if the Mac slept), then the evidence. DEGRADED means every task
+ran but ingest could not land some layers: it names them and the date of
+each one's last good ingest. It's read-only; if it offers to fix
 something, that's a boundary violation.
 
 ## Prompt 8 — Cold-test rehearsal (you, no agent)
@@ -319,7 +325,7 @@ committed as it went.
 cron line:
 
 ```bash
-scripts/04_pipeline_orchestration.sh check          # GREEN / FAILED / SILENT, then the evidence
+scripts/04_pipeline_orchestration.sh check          # GREEN / DEGRADED / FAILED / SILENT, then the evidence
 scripts/04_pipeline_orchestration.sh run            # run ./run_nightly.sh once now
 scripts/04_pipeline_orchestration.sh cron-status    # show the crontab
 scripts/04_pipeline_orchestration.sh cron-install   # add the 2 AM line, keeping other lines

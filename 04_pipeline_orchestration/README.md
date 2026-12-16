@@ -48,7 +48,7 @@ Used by this step (elsewhere in the repo):
 
 | Step | Layers or tables | Skipped when |
 |---|---|---|
-| `ingest.sh` | Every layer except NSI, HUC12 and land cover (large downloads that change yearly, or a source that no longer changes; run by hand). Gauge daily values download only the last 90 days. | the new file is byte-identical to the old one |
+| `ingest.sh` | Every layer except NSI, HUC12 and land cover (large downloads that change yearly, or a source that no longer changes; run by hand). Gauge daily values download only the last 90 days. A failed layer keeps its last bronze file and is retried later; the run ends DEGRADED if it never lands. | the new file is byte-identical to the old one |
 | `optimize.sh` | Every silver layer except NSI | bronze isn't newer than silver |
 | `checks.sh` (the contract gate, step 05) | Every contract, between optimize and refresh | never skipped; a broken promise stops the run before the lake is touched |
 | `refresh_lake.sh` | Every silver-backed lake table except NSI, then snapshot expiry | the silver file's checksum hasn't changed |
@@ -81,12 +81,43 @@ This is an allowed exception to the `CLAUDE.md` rule against writing
 environment prefixes into files, because this file exists to run
 outside a terminal.
 
-**Retries are on the Prefect tasks** (2 retries, 2 minutes apart). They
-rescued the test run: the HUC12 service returned a 504, Prefect waited
-2 minutes and re-ran the whole ingest, and the run finished green. A
-failed ingest leaves its temp files in `data/_tmp/failed/` and the next
-attempt starts clean. A run that fails every attempt ends red, which is
-intended.
+**Retries on the Prefect tasks** (2 retries, 2 minutes apart) cover
+`optimize`, `refresh lake` and `transform`. They rescued an early test
+run: the HUC12 service returned a 504, Prefect waited 2 minutes and re-ran
+the whole ingest, and the run finished green. The `contract gate` has no
+retries: a broken promise is not a network hiccup. `ingest` has no task
+retries any more (see the next decision).
+
+**A failed layer doesn't stop the night.** `ingest.sh` used to stop at
+the first failed layer, so one government server having a bad night (FEMA
+returned 500, 502 and 503 on Dec 13 and Dec 16) meant the layers after it
+were never fetched, and the whole ingest was re-run three times. Now
+`ingest.sh` lands every layer, keeps the last good bronze file of any layer
+that fails (`01_ingest_bronze.sh` never replaces bronze on failure), then
+retries only the failed layers, 2 times, 25 minutes apart. Each download
+is tried twice (`curl --retry 1`) and each try is capped at 300 seconds
+(`CURL_MAX_TIME`, set by `ingest.sh` for the nightly run only; hand runs
+have no cap). 300 seconds is 20 times the slowest FEMA county download in
+the run history (15 s) and half of the 10-minute hang on Dec 16. A bad
+night sends 6 requests to a failing FEMA URL, not 12. If a layer still
+fails, `ingest.sh` ends with `INGEST PARTIAL: failed layers: <names>` and
+exit status 3. A failed layer leaves its temp files in
+`data/_tmp/failed/`; nothing cleans that folder, so look in it now and then.
+Because a retry re-downloads all five FEMA counties, a late-county
+failure leaves several ZIPs there.
+
+**A partial ingest ends DEGRADED, not green.** The flow accepts exit
+status 3 from `ingest` only, runs `optimize`, `contract gate`,
+`refresh lake` and `transform` as usual, and then raises
+`DEGRADED: INGEST PARTIAL: failed layers: ...`. The run page shows five
+green tasks and a red run, and the morning check reports **DEGRADED**,
+naming each failed layer and the date of its last good ingest. The
+contract gate will not catch this soon: freshness limits are in the
+hundreds of days (FEMA: 400), so a stale layer passes the gate. DEGRADED
+is the signal. Any other nonzero exit from `ingest.sh` is a real failure
+and stops the run at `ingest` as before. The cost is time: a bad night
+holds the later steps back by up to about 50 minutes of waiting plus the
+attempts.
 
 **Tasks are named after their step** (`ingest`, `optimize`,
 `contract gate`, `refresh lake`), so the run page shows which step failed.

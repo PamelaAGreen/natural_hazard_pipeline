@@ -9,8 +9,10 @@
 # Usage (run from the repo root):
 #
 #   scripts/04_pipeline_orchestration.sh check
-#       Morning check: a one-line verdict (GREEN, FAILED, SILENT or, while
-#       it is still going, RUNNING), then the evidence. Prefect: the
+#       Morning check: a one-line verdict (GREEN, DEGRADED, FAILED, SILENT
+#       or, while it is still going, RUNNING), then the evidence. DEGRADED
+#       = every task Completed but ingest could not land some layers (the
+#       flow ends Failed with a "DEGRADED:" message); it names them. Prefect: the
 #       scheduled run of the flow named in nightly_flow.py (its name, cron
 #       string and timezone are read from there) for the most recent slot,
 #       its tasks and the next slot. A failed task is named; no scheduled
@@ -119,9 +121,21 @@ PY
         TASKS=$(api task_runs/filter "{\"flow_runs\":{\"id\":{\"any_\":[\"${SHOW_ID}\"]}},\"sort\":\"EXPECTED_START_TIME_ASC\"}")
         BAD_TASK=$(jq -r '[.[] | select(.state_name != "Completed")][0].name // empty' <<<"$TASKS")
         RETRIED=$(jq -r '[.[] | select(.run_count > 1) | .name] | join(", ")' <<<"$TASKS")
+        # ingest.sh keeps going past failed layers; the flow then runs every
+        # task and ends Failed with "DEGRADED: INGEST PARTIAL: failed layers: ..."
+        R_MSG=$(jq -r '.state.message // ""' <<<"$SLOT_RUN")
       fi
       if [[ -z "$SLOT_RUN" ]]; then
         P_VERDICT="SILENT: no scheduled ${FLOW_NAME} run for the ${SLOT_LABEL} slot (${LAST_SLOT}); the serve process or the Mac was down"
+      elif [[ "$R_STATE" == Failed && -z "$BAD_TASK" && "$R_MSG" == *"DEGRADED:"* ]]; then
+        # every task Completed, but some ingest layers failed: name each one
+        # with the date of its last good ingest (kept bronze file) from the bronze log
+        DEG_LIST=""
+        for LAYER in $(sed -n 's/.*failed layers: *//p' <<<"$R_MSG"); do
+          GOOD=$(grep -E "^[0-9-]+ [0-9:]+  ${LAYER}  rows=" "$BRONZE_LOG" 2>/dev/null | tail -1 | cut -c1-19)
+          DEG_LIST+="${DEG_LIST:+, }${LAYER} (last good ingest ${GOOD:-not in the bronze log})"
+        done
+        P_VERDICT="DEGRADED: the ${SLOT_LABEL} ${FLOW_NAME} run finished all tasks, but ingest failed for ${DEG_LIST:-an unnamed layer}; bronze kept from earlier runs"
       elif [[ "$R_STATE" == Failed || "$R_STATE" == Crashed ]]; then
         P_VERDICT="FAILED: the ${SLOT_LABEL} ${FLOW_NAME} run ended ${R_STATE}${BAD_TASK:+ at the '${BAD_TASK}' task}"
       elif [[ -z "$NEXT" ]]; then
@@ -151,7 +165,7 @@ PY
 
     # One verdict: the worst of the live schedulers
     VERDICT=""
-    for word in FAILED SILENT RUNNING GREEN; do
+    for word in FAILED SILENT DEGRADED RUNNING GREEN; do
       for v in "$P_VERDICT" "$C_VERDICT"; do
         if [[ -z "$VERDICT" && "$v" == "$word"* ]]; then VERDICT="$v"; fi
       done

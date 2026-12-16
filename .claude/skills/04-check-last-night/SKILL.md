@@ -19,7 +19,8 @@ read-only: it reports; it never fixes.
    scheduled for 2:00 AM America/New_York (`crontab -l` is empty; cron is
    the fallback). Check both if unsure.
 2. Run the checks below for whichever applies.
-3. Report the verdict in one line first — "last night: GREEN" or
+3. Report the verdict in one line first — "last night: GREEN",
+   "last night: DEGRADED (ingest failed for fema_nfhl)" or
    "last night: FAILED at the optimize step" — then the evidence.
    If it failed, name the failed step and show its last log lines,
    then STOP. Diagnosis and repair are a separate task the user
@@ -72,11 +73,21 @@ started by hand has an expected start of when it was started, so it does
 not count as last night's run. No such run, no next slot, or the server
 unreachable is SILENT, even if a manual run was green.
 `scripts/04_pipeline_orchestration.sh check` applies the same rule. A green
-run whose `ingest` shows `attempts=2` is still GREEN; mention the retry.
+run whose `optimize`, `refresh lake` or `transform` shows `attempts=2` is
+still GREEN; mention the retry. `ingest` has no task retries: `ingest.sh`
+retries only its failed layers itself (25 minutes apart), and says so in the
+task log ("Retry 1 of 2 ..."); a green run whose log shows that is still GREEN.
+
+A run whose five tasks all Completed but whose flow state is Failed with a
+message starting `DEGRADED:` is the DEGRADED verdict (below): `ingest.sh`
+could not land some layers after its retries and ended with
+`INGEST PARTIAL: failed layers: <names>`. Read the flow run's state message
+and the ingest task log for the layer names, and the bronze log
+(`data/bronze/ingest_bronze.log`) for each layer's last good ingest.
 
 Or the UI at http://localhost:4200, filtered to the `nightly-ri` flow.
 
-## The three possible verdicts (always exactly one)
+## The four possible verdicts (always exactly one)
 
 - GREEN: the 2:00 AM `nightly-ri` run started on time and all five tasks
   (ingest, optimize, contract gate, refresh lake, transform) Completed. One
@@ -88,8 +99,15 @@ Or the UI at http://localhost:4200, filtered to the `nightly-ri` flow.
   `contract gate` means a promise was broken and the lake was not touched. A
   red `transform` means the lake refresh had already completed but a derived
   table was not rebuilt.
+- DEGRADED: the run went to the end (all five tasks Completed, the gate was
+  green, the lake refreshed) but `ingest` could not land one or more layers
+  even after retrying. Those layers' bronze files are the last good ones, so
+  their data is stale. Report it as "last night: DEGRADED", then name each
+  failed layer with the date of its last good ingest and the last log lines
+  of its failure, and STOP. It is never reported as GREEN. The contract gate
+  will not catch this soon: freshness limits are in the hundreds of days.
 - SILENT: didn't run at all. The scheduler or machine was down — often
-  the most important verdict of the three, and the easiest to miss.
+  the most important verdict of the four, and the easiest to miss.
 
 ## This skill never
 
