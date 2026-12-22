@@ -3,7 +3,6 @@ name: 10-export-web-layers
 description: Export the lake's gold tables as web layers - PMTiles for the map layers, JSON for the occupancy table - from configs/_web.yaml with the card's tippecanoe settings, then report the verify lines (rows, features at max zoom, size against target). Use when the user says "export the web layers," "rebuild the map tiles," "export [layer] for the web," or after a gold table changed and the map should show it. One layer, or all, per task.
 ---
 
-Format follows Matt Forrest's SpatialLab skills (https://forrest.nyc/go/spatial-lab/).
 Written for this repo to run for any area of interest (Rhode Island is the worked example).
 
 # Export Web Layers
