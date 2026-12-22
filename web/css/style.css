@@ -1,0 +1,191 @@
+/* Layout and look only. Map colors, labels and breaks live in js/config.js. */
+
+:root {
+  --ink: #1d2733;
+  --muted: #5b6776;
+  --line: #d5dae0;
+  --panel-bg: #ffffff;
+  --accent: #2b4c7e;
+  --focus: #0b5fff;
+  --panel-width: 21rem;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--ink);
+  background: #eef1f4;
+}
+
+/* ---- Header ---- */
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.6rem 1rem;
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+  background: var(--panel-bg);
+  border-bottom: 1px solid var(--line);
+}
+.app-header h1 { margin: 0; font-size: 1.15rem; line-height: 1.2; }
+.subtitle { margin: 0.1rem 0 0; font-size: 0.85rem; color: var(--muted); }
+
+.btn {
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  font: inherit;
+  color: var(--accent);
+  background: #fff;
+  border: 1px solid var(--accent);
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+.btn:hover { background: #eef3fa; }
+
+/* ---- Map and panel ---- */
+.app-main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+#map { flex: 1; min-width: 0; }
+
+.panel {
+  width: var(--panel-width);
+  overflow-y: auto;
+  background: var(--panel-bg);
+  border-left: 1px solid var(--line);
+  padding: 0.25rem 1rem 1rem;
+  padding-right: max(1rem, env(safe-area-inset-right));
+}
+.panel summary {
+  padding: 0.6rem 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.group { margin: 0.9rem 0; }
+.group h2, .h2 {
+  display: block;
+  margin: 0 0 0.4rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Band buttons: 2 x 2 */
+.segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+}
+.segmented button {
+  min-height: 2.75rem;
+  padding: 0.3rem 0.5rem;
+  font: inherit;
+  font-size: 0.88rem;
+  line-height: 1.2;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+.segmented button:hover { background: #f3f5f8; }
+.segmented button[aria-pressed="true"] {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.hint { margin: 0.45rem 0 0; font-size: 0.8rem; color: var(--muted); }
+
+select {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0 0.5rem;
+  font: inherit;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+}
+
+:where(button, select, input, summary):focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Layer toggles */
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.5rem;
+  cursor: pointer;
+}
+.toggle input { width: 1.2rem; height: 1.2rem; margin: 0; }
+.toggle .note { color: var(--muted); font-size: 0.8rem; }
+
+/* Legend */
+.legend-block { margin: 0 0 0.9rem; }
+.legend-title { margin: 0 0 0.3rem; font-weight: 600; font-size: 0.9rem; }
+.legend-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.2rem 0;
+  font-size: 0.85rem;
+}
+.legend-row .sym {
+  flex: none;
+  display: inline-block;
+  width: 1.6rem;
+  height: 1rem;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+}
+.legend-row .sym.circle { width: 0.9rem; height: 0.9rem; margin: 0 0.35rem; border-radius: 50%; }
+.legend-row .sym.diamond { width: 0.8rem; height: 0.8rem; margin: 0 0.4rem; transform: rotate(45deg); }
+.legend-row .sym.dash {
+  height: 0;
+  border: 0;
+  border-top: 4px dashed;
+}
+.legend-note { margin: 0.3rem 0 0; font-size: 0.8rem; color: var(--muted); }
+
+.status {
+  margin: 0.5rem 0;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.85rem;
+  color: #7a1f1f;
+  background: #fdecec;
+  border: 1px solid #e6a5a5;
+  border-radius: 0.4rem;
+}
+
+/* ---- Phone: map on top, controls underneath ---- */
+@media (max-width: 720px) {
+  .app-main { flex-direction: column; }
+  #map { flex: 1 1 0; min-height: 12rem; }
+  .panel {
+    flex: none;
+    width: 100%;
+    max-height: 46dvh;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+  .app-header h1 { font-size: 1.02rem; }
+}
