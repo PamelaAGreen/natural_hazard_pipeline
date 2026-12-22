@@ -13,7 +13,10 @@
 #   source     lake table, read by name
 #   filter     SQL WHERE clause, or none for all rows
 #   columns    plain column names, or {name, round: 0} to round a dollar
-#              value to whole dollars (cast to integer). Nothing is derived.
+#              value to whole dollars. Nothing is derived. For a tiled
+#              layer the export casts every integer, decimal and rounded
+#              column to DOUBLE, because tippecanoe reads FlatGeobuf
+#              integers as strings; in the JSON layer they stay integers.
 #              A layer with geometry also keeps its geometry column; it is
 #              not listed.
 #   output     format and path under web/data/

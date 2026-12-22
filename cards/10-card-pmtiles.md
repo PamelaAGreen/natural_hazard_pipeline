@@ -4,13 +4,15 @@ The decisions, in order, with starting values. No hard rules exist; these are un
 
 * **Input format:** DuckDB writes FlatGeobuf, EPSG:4326, straight from the lake; tippecanoe reads it directly.
   * Tippecanoe expects longitude/latitude, so never reproject at this step and never pass `--projection`. The lake is already `silver_crs`.
-  * This build rejects some FlatGeobuf column types (`flatgeobuf has unsupported column type`). NFHL has DECIMAL columns: cast any to DOUBLE or integer in the export SQL.
+  * Tippecanoe reads integer columns from FlatGeobuf as strings (`"42"`, not `42`), whether INTEGER or BIGINT. For tiled layers cast every integer and decimal column to DOUBLE in the export SQL, so the tiles carry numbers. The JSON export keeps native integers.
+  * This build also rejects some FlatGeobuf column types (`flatgeobuf has unsupported column type`); casting DECIMAL to DOUBLE avoids that too.
 * **Columns:** only the columns the map needs, chosen in the export SQL, not with `--include`. A column that is not exported cannot bloat a tile.
-  * Dollar values: round to whole dollars and cast to integer. Why: `1234` is smaller than `1234.5678` in every tile, and nobody reads cents on a map.
+  * Dollar values: round to whole dollars, `round(x)::DOUBLE` for tiles and `round(x)::BIGINT` for JSON. Why: `1234` is smaller than `1234.5678` in every tile, and nobody reads cents on a map. A whole-number DOUBLE is written as `1234` in the tile.
 * **One layer, one file:** one `.pmtiles` per layer, every run with these three flags.
   * `--layer=<name>`: a fixed layer name, so the style never depends on a file name.
   * `--force`: overwrite the previous build. `--allow-existing` is not supported for PMTiles in this version.
   * `--output=<layer>.pmtiles`: the extension picks the format.
+* **Sizes:** every size target on this card uses 1 MB = 1,048,576 bytes (so 50 MB = 52,428,800 bytes).
 * **Tile limits:** leave the 500 KB / 200,000-feature defaults on. Why: an overflowing tile should fail loudly or be thinned by a named flag, never be silently oversized.
 
 ## HUC12 polygons (76 features, zoom 7-12, under 1 MB)
