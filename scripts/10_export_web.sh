@@ -20,7 +20,13 @@
 #        - rows exported = rows the lake gives for the same SELECT
 #        - PMTiles: distinct features at the max zoom = lake rows
 #          (a polygon cut by a tile edge shows up in several tiles, so
-#          features are counted by id, not by tile row)
+#          features are counted by id, not by tile row).
+#          One narrow tolerance, FEMA flood zones only (on the card): a
+#          missing polygon is ALLOWED when its area is under 10 m2
+#          (measured in measure_crs) and no structure in
+#          lake.structures_master falls inside it. Each allowed miss is
+#          printed as an ALLOWED line with its FLD_AR_ID and area. Any
+#          other missing polygon is a FAIL.
 #        - JSON: rows in the file = lake rows
 #        - PMTiles: file size under the card's target
 #
@@ -57,19 +63,33 @@ WEB_CFG="configs/_web.yaml"
 CATALOG="data/catalog/groundwork.ducklake"
 LAKE_DATA="data/lake/"
 TMP_DIR="data/_tmp"
+AOI_FILE="configs/_aoi.yaml"
+
+# Read one value from the AOI file: the first word after "key:", so
+# comments on the line are ignored
+aoi_value() {
+  awk -v key="$1" '$1 == key":" { print $2; exit }' "$AOI_FILE"
+}
 
 # ---- Card values (keep in sync with cards/10-card-pmtiles.md) ----
 # card_settings <card section name> sets MIN_ZOOM, MAX_ZOOM, CARD_FLAGS and
 # the size target (TARGET_BYTES; 1 MB = 1,048,576 bytes). Every layer also
 # gets --force, --layer and --output; see the build step.
+# A layer may also set the zoom-max tolerance for missing polygons:
+# TOL_ID_COL (the source column that names a polygon), TOL_AREA_M2 (a missing
+# polygon must be smaller), TOL_STRUCTURES (no structure in this table may
+# fall inside it) and TOL_MAX_MISSING (more misses than this always fail,
+# without matching them). Layers without TOL_ID_COL allow no missing feature.
 card_settings() {
+  TOL_ID_COL=""; TOL_AREA_M2=""; TOL_STRUCTURES=""; TOL_MAX_MISSING=""
   case "$1" in
     "HUC12 polygons")
       MIN_ZOOM=7; MAX_ZOOM=12; TARGET_BYTES=1048576; TARGET_LABEL="1 MB"
       CARD_FLAGS="--detect-shared-borders --simplify-only-low-zooms --no-tiny-polygon-reduction" ;;
     "FEMA flood-zone polygons")
       MIN_ZOOM=8; MAX_ZOOM=14; TARGET_BYTES=52428800; TARGET_LABEL="50 MB"
-      CARD_FLAGS="--detect-shared-borders --simplify-only-low-zooms --no-tiny-polygon-reduction-at-maximum-zoom --drop-smallest-as-needed" ;;
+      CARD_FLAGS="--detect-shared-borders --simplify-only-low-zooms --no-tiny-polygon-reduction-at-maximum-zoom --drop-smallest-as-needed"
+      TOL_ID_COL="FLD_AR_ID"; TOL_AREA_M2=10; TOL_STRUCTURES="lake.structures_master"; TOL_MAX_MISSING=100 ;;
     "Gauge points")
       MIN_ZOOM=7; MAX_ZOOM=14; TARGET_BYTES=1048576; TARGET_LABEL="1 MB"
       CARD_FLAGS="--base-zoom=7" ;;
@@ -208,10 +228,17 @@ if [[ "$FORMAT" == "pmtiles" ]]; then
   command -v tippecanoe >/dev/null || { echo "tippecanoe not found on PATH (activate mgis)" >&2; exit 1; }
   [[ "$TILE_LAYER" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "$LAYER: bad tile layer name: $TILE_LAYER" >&2; exit 1; }
   card_settings "$CARD"
+  if [[ -n "$TOL_ID_COL" ]]; then
+    [[ -f "$AOI_FILE" ]] || { echo "AOI file not found: $AOI_FILE" >&2; exit 1; }
+    SILVER_CRS=$(aoi_value silver_crs)
+    MEASURE_CRS=$(aoi_value measure_crs)
+    [[ -n "$SILVER_CRS" && -n "$MEASURE_CRS" ]] || { echo "Could not read silver_crs and measure_crs from $AOI_FILE" >&2; exit 1; }
+  fi
 fi
 
 FGB="$TMP_DIR/web_${LAYER}.fgb"
 TMP_OUT="$TMP_DIR/web_${LAYER}.${EXT}"
+IDS="$TMP_DIR/web_${LAYER}.ids"
 for f in "$FGB" "$TMP_OUT"; do
   if [[ -e "$f" ]]; then
     echo "Temp file already exists: $f, probably from a run that was killed." >&2
@@ -221,7 +248,7 @@ for f in "$FGB" "$TMP_OUT"; do
 done
 mkdir -p "$TMP_DIR" "$(dirname "$OUT")"
 # Remove this run's temp files whatever happens, success included
-trap 'rm -f "$FGB" "$TMP_OUT"' EXIT
+trap 'rm -f "$FGB" "$TMP_OUT" "$IDS"' EXIT
 
 # ---- The lake, read-only ----
 LAKE_PRELUDE="LOAD ducklake; LOAD spatial;
@@ -261,6 +288,9 @@ done <<< "$COLS"
 if [[ "$FORMAT" == "pmtiles" ]]; then
   printf '%s\n' "$TYPES" | grep -q '^geometry ' || { echo "$LAYER: $SOURCE has no geometry column" >&2; exit 1; }
   SELECT_LIST="$SELECT_LIST, geometry"
+  if [[ -n "$TOL_ID_COL" ]]; then
+    printf '%s\n' "$TYPES" | grep -q "^$TOL_ID_COL " || { echo "$LAYER: $SOURCE has no $TOL_ID_COL column (needed to name a missing polygon)" >&2; exit 1; }
+  fi
 fi
 
 LAKE_ROWS=$(q "SELECT count(*) FROM $SOURCE $WHERE;")
@@ -311,13 +341,76 @@ fi
 if [[ "$FORMAT" == "pmtiles" ]]; then
   # Features at the max zoom, counted by id. tippecanoe numbers features of
   # an indexed FlatGeobuf by sequence, and the id survives tile clipping.
-  TILE_FEATURES=$(tippecanoe-decode -Z"$MAX_ZOOM" -z"$MAX_ZOOM" "$TMP_OUT" \
-    | sed -n 's/^{ "type": "Feature", "id": \([0-9][0-9]*\),.*/\1/p' | sort -u | wc -l | tr -d ' ')
+  tippecanoe-decode -Z"$MAX_ZOOM" -z"$MAX_ZOOM" "$TMP_OUT" \
+    | sed -n 's/^{ "type": "Feature", "id": \([0-9][0-9]*\),.*/\1/p' | sort -u > "$IDS"
+  TILE_FEATURES=$(wc -l < "$IDS" | tr -d ' ')
   if [[ "$TILE_FEATURES" == "$LAKE_ROWS" ]]; then
     echo "PASS  features at zoom $MAX_ZOOM = lake rows: $TILE_FEATURES = $LAKE_ROWS"
-  else
+  elif [[ -z "$TOL_ID_COL" || "$TILE_FEATURES" -gt "$LAKE_ROWS" ]]; then
     echo "FAIL  features at zoom $MAX_ZOOM: $TILE_FEATURES, lake rows: $LAKE_ROWS"
     FAIL="${FAIL:+$FAIL, }features"
+  elif [[ $((LAKE_ROWS - TILE_FEATURES)) -gt "$TOL_MAX_MISSING" ]]; then
+    echo "FAIL  features at zoom $MAX_ZOOM: $TILE_FEATURES, lake rows: $LAKE_ROWS ($((LAKE_ROWS - TILE_FEATURES)) missing, more than the $TOL_MAX_MISSING the tolerance will check)"
+    FAIL="${FAIL:+$FAIL, }features"
+  else
+    # Some polygons are missing at the max zoom. Match each one back to its
+    # lake row (tippecanoe's feature id is its position in the FlatGeobuf;
+    # the same geometry names the lake row), measure it in measure_crs, and
+    # count the structures inside it. ALLOWED only if it is under
+    # TOL_AREA_M2 and has none; everything else stays a FAIL.
+    MISSING=$((LAKE_ROWS - TILE_FEATURES))
+    MISS_REPORT=$(duckdb -noheader -csv -c "$LAKE_PRELUDE
+WITH ids AS (SELECT column0 AS id FROM read_csv('$IDS', header = false, columns = {'column0': 'BIGINT'})),
+fg AS (SELECT (row_number() OVER ()) - 1 AS fid, geom FROM ST_Read('$FGB')),
+miss AS (SELECT fid, geom FROM fg WHERE fid NOT IN (SELECT id FROM ids)),
+hit0 AS (
+  SELECT m.fid, l.ar_id, l.g,
+         ST_Area(ST_Transform(l.g, '$SILVER_CRS', '$MEASURE_CRS', always_xy := true)) AS area
+  FROM miss m
+  LEFT JOIN (SELECT \"$TOL_ID_COL\" AS ar_id, geometry AS g FROM $SOURCE $WHERE) l
+    ON ST_XMin(l.g) <= ST_XMax(m.geom) AND ST_XMax(l.g) >= ST_XMin(m.geom)
+   AND ST_YMin(l.g) <= ST_YMax(m.geom) AND ST_YMax(l.g) >= ST_YMin(m.geom)
+   AND ST_Equals(l.g, m.geom)),
+hit AS (
+  SELECT fid, ar_id, g, area,
+         CASE WHEN area < $TOL_AREA_M2
+              THEN (SELECT count(*) FROM $TOL_STRUCTURES s WHERE ST_Intersects(hit0.g, s.geometry)) END AS structs
+  FROM hit0)
+SELECT fid, count(g) AS n_match, coalesce(min(ar_id), '?') AS ar_id, round(max(area), 4) AS area, max(structs) AS structs,
+       coalesce(count(g) = 1 AND max(area) < $TOL_AREA_M2 AND max(structs) = 0, false) AS allowed
+FROM hit GROUP BY fid ORDER BY fid;")
+    NOT_ALLOWED=0
+    SEEN=0
+    DETAIL=""
+    while IFS=',' read -r mfid nmatch arid marea mstructs mallowed; do
+      [[ -n "$mfid" ]] || continue
+      SEEN=$((SEEN + 1))
+      if [[ "$mallowed" == "true" ]]; then
+        DETAIL="${DETAIL:+$DETAIL
+}ALLOWED  missing at zoom $MAX_ZOOM: $TOL_ID_COL=$arid  area=$marea m2 (under $TOL_AREA_M2 m2), $mstructs structures inside"
+      else
+        NOT_ALLOWED=$((NOT_ALLOWED + 1))
+        if [[ "$nmatch" != "1" ]]; then
+          why="matched $nmatch lake rows, not exactly one"
+        elif [[ -z "$mstructs" || "$mstructs" == "NULL" ]]; then
+          why="area is not under $TOL_AREA_M2 m2"
+        else
+          why="$mstructs structures inside"
+        fi
+        DETAIL="${DETAIL:+$DETAIL
+}FAIL     missing at zoom $MAX_ZOOM: $TOL_ID_COL=$arid  area=$marea m2  ($why)"
+      fi
+    done <<< "$MISS_REPORT"
+    if [[ "$SEEN" -ne "$MISSING" ]]; then
+      echo "FAIL  features at zoom $MAX_ZOOM: $TILE_FEATURES, lake rows: $LAKE_ROWS; could account for $SEEN of $MISSING missing"
+      FAIL="${FAIL:+$FAIL, }features"
+    elif [[ "$NOT_ALLOWED" -eq 0 ]]; then
+      echo "PASS  features at zoom $MAX_ZOOM: $TILE_FEATURES present + $MISSING ALLOWED misses (listed below) = lake rows $LAKE_ROWS"
+    else
+      echo "FAIL  features at zoom $MAX_ZOOM: $TILE_FEATURES, lake rows: $LAKE_ROWS ($NOT_ALLOWED of $MISSING missing not allowed)"
+      FAIL="${FAIL:+$FAIL, }features"
+    fi
+    [[ -z "$DETAIL" ]] || echo "$DETAIL"
   fi
   SIZE=$(wc -c < "$TMP_OUT" | tr -d ' ')
   if [[ "$SIZE" -lt "$TARGET_BYTES" ]]; then

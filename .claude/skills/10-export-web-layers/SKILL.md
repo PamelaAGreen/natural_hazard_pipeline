@@ -57,7 +57,17 @@ PASS|FAIL  rows exported = lake rows: N = N
 PASS|FAIL  features at zoom {max} = lake rows: N = N        (PMTiles layers)
 PASS|FAIL  size X MB (bytes) under the card's {target}      (PMTiles layers)
 INFO       size X MB; the card sets no size target for JSON (JSON layer)
+ALLOWED    missing at zoom {max}: FLD_AR_ID=... area=... m2 ...   (flood_zones only)
 ```
+
+`ALLOWED` lines are the one tolerance, for `flood_zones` only: a polygon
+may be missing at the max zoom if its area is under 10 m² (measured in
+`measure_crs`) and no structure in `lake.structures_master` falls inside
+it; the card says why (a sliver thinner than a 0.45 m pixel cannot be
+drawn). Report every `ALLOWED` line with its `FLD_AR_ID` and area, never
+summarise them away. Any other missing polygon is a `FAIL`. Do not widen
+the tolerance (area, structures or layers) to make a run pass; that is a
+change to the card and the script, with approval.
 
 Then confirm the file landed:
 

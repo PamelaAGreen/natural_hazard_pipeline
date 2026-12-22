@@ -31,6 +31,10 @@ The decisions, in order, with starting values. No hard rules exist; these are un
 * `--no-tiny-polygon-reduction-at-maximum-zoom`: small polygons are reduced to pixel-size marks at low zoom (default) but kept real at zoom 14.
 * `--drop-smallest-as-needed`: only in a tile that overflows, drop its smallest polygons first. Why not `--coalesce-smallest-as-needed`: merging a sliver into a neighbour risks handing it the neighbour's flood zone, which makes the map wrong.
 * Export only the columns the legend needs (zone, subtype, SFHA flag). After geometry, extra attribute columns are the main size risk.
+* **Allowed misses at zoom 14 (the one tolerance on this card):** a polygon may be missing from the zoom-14 tiles only if its area is under 10 m² (measured in `measure_crs`, `configs/_aoi.yaml`) and no structure in `lake.structures_master` falls inside it. Any other missing polygon still fails.
+  * Why: a sliver thinner than a pixel cannot be drawn. One zoom-14 pixel is 40,075,017 m × cos(latitude) / 2^14 / 4096, about 0.45 m (0.2 m²) at Rhode Island's latitude, and tippecanoe collapses a polygon thinner than that to nothing. It is not dropped for tile size: a rebuild without `--drop-smallest-as-needed` gave the same result.
+  * Found in Rhode Island: 44005C_126 (0.10 m², a 0.4 m × 1.9 m fragment) and 44005C_331 (7.8 m², 579 m long and about 1 cm wide). Both are valid polygons with no structure inside.
+  * Every allowed miss is printed as an `ALLOWED` line with its `FLD_AR_ID` and area, so none is hidden. The area and structure test is applied only to this layer.
 
 ## Gauge points (506 features, zoom 7-14, under 1 MB)
 
@@ -50,7 +54,7 @@ The decisions, in order, with starting values. No hard rules exist; these are un
 A built tileset proves itself: the file is under its size target, and the feature count at the max zoom matches the source. Check both for every layer.
 
 * **Size:** `ls -l` each `.pmtiles` against the target above.
-* **Count at max zoom:** decode the max-zoom tiles with `tippecanoe-decode` and compare with the DuckDB row count (HUC12 76, FEMA 7,187, gauges 506, structures 360,531). Polygons cut at a tile edge appear in more than one tile, so count unique features, not tile rows.
+* **Count at max zoom:** decode the max-zoom tiles with `tippecanoe-decode` and compare with the DuckDB row count (HUC12 76, FEMA 7,187, gauges 506, structures 360,531). Polygons cut at a tile edge appear in more than one tile, so count unique features, not tile rows. The only allowed shortfall is the FEMA sliver tolerance above.
 * **The as-needed flags can also act at the max zoom** if a tile overflows. If a count comes up short at the max zoom, raise `--maximum-tile-bytes` rather than accept the loss.
 * **Run output:** tippecanoe prints a message when it drops or merges features; read it, don't skip it.
 
