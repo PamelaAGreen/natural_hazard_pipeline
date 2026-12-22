@@ -1,0 +1,59 @@
+# Card: PMTiles (web layers)
+
+The decisions, in order, with starting values. No hard rules exist; these are untested starting points until the first build proves them. Adjust for your data and prove changes with numbers. Flags checked against tippecanoe v2.79.0 (`tippecanoe --help`); this version reads FlatGeobuf and writes `.pmtiles`.
+
+* **Input format:** DuckDB writes FlatGeobuf, EPSG:4326, straight from the lake; tippecanoe reads it directly.
+  * Tippecanoe expects longitude/latitude, so never reproject at this step and never pass `--projection`. The lake is already `silver_crs`.
+  * This build rejects some FlatGeobuf column types (`flatgeobuf has unsupported column type`). NFHL has DECIMAL columns: cast any to DOUBLE or integer in the export SQL.
+* **Columns:** only the columns the map needs, chosen in the export SQL, not with `--include`. A column that is not exported cannot bloat a tile.
+  * Dollar values: round to whole dollars and cast to integer. Why: `1234` is smaller than `1234.5678` in every tile, and nobody reads cents on a map.
+* **One layer, one file:** one `.pmtiles` per layer, every run with these three flags.
+  * `--layer=<name>`: a fixed layer name, so the style never depends on a file name.
+  * `--force`: overwrite the previous build. `--allow-existing` is not supported for PMTiles in this version.
+  * `--output=<layer>.pmtiles`: the extension picks the format.
+* **Tile limits:** leave the 500 KB / 200,000-feature defaults on. Why: an overflowing tile should fail loudly or be thinned by a named flag, never be silently oversized.
+
+## HUC12 polygons (76 features, zoom 7-12, under 1 MB)
+
+* `--minimum-zoom=7 --maximum-zoom=12`: the range from the plan.
+* `--detect-shared-borders`: neighbouring watersheds share one edge, so simplification cannot open gaps or overlaps between them.
+* `--simplify-only-low-zooms`: full geometry at zoom 12, so the max-zoom tiles from neighbouring tiles line up.
+* `--no-tiny-polygon-reduction`: never collapse a small watershed into a pixel; all 76 must stay as real polygons.
+* No `--drop-*` or `--coalesce-*` flag: 76 features cannot overflow a tile, and any of those flags would only add a way to lose one.
+
+## FEMA flood-zone polygons (7,187 features, 3.6M vertices, zoom 8-14, under 50 MB)
+
+* `--minimum-zoom=8 --maximum-zoom=14`: the range from the plan.
+* `--detect-shared-borders`: zone polygons tile the floodplain edge to edge; aligned borders stop hairline gaps showing between zones.
+* `--simplify-only-low-zooms`: simplify below zoom 14 to keep tiles small; zoom 14 keeps full vertex detail.
+* `--no-tiny-polygon-reduction-at-maximum-zoom`: small polygons are reduced to pixel-size marks at low zoom (default) but kept real at zoom 14.
+* `--drop-smallest-as-needed`: only in a tile that overflows, drop its smallest polygons first. Why not `--coalesce-smallest-as-needed`: merging a sliver into a neighbour risks handing it the neighbour's flood zone, which makes the map wrong.
+* Export only the columns the legend needs (zone, subtype, SFHA flag). After geometry, extra attribute columns are the main size risk.
+
+## Gauge points (506 features, zoom 7-14, under 1 MB)
+
+* `--minimum-zoom=7 --maximum-zoom=14`: the range from the plan.
+* `--base-zoom=7`: points are kept at and above the base zoom. The default is the max zoom, which thins every lower zoom by 2.5x per level and would drop gauges.
+* No `--drop-*`, `--cluster-*` or `--gamma` flag: the same reason; a gauge is never merged with a neighbour.
+
+## Structure points (360,531 features, zoom 11-14, under 50 MB)
+
+* `--minimum-zoom=11 --maximum-zoom=14`: the range from the plan.
+* `--base-zoom=13`: every point is kept at zoom 13 and 14; thinning happens only below 13.
+* `--drop-rate=2.5`: below the base zoom, keep 1 point in 2.5 per zoom step (about 40% at zoom 12, 16% at zoom 11). This is the default, written down so it is a decision.
+* `--drop-densest-as-needed`: when a tile still overflows, thin the most crowded area first so downtown tiles stay under the limit and rural points stay.
+
+## Verify, don't trust
+
+A built tileset proves itself: the file is under its size target, and the feature count at the max zoom matches the source. Check both for every layer.
+
+* **Size:** `ls -l` each `.pmtiles` against the target above.
+* **Count at max zoom:** decode the max-zoom tiles with `tippecanoe-decode` and compare with the DuckDB row count (HUC12 76, FEMA 7,187, gauges 506, structures 360,531). Polygons cut at a tile edge appear in more than one tile, so count unique features, not tile rows.
+* **The as-needed flags can also act at the max zoom** if a tile overflows. If a count comes up short at the max zoom, raise `--maximum-tile-bytes` rather than accept the loss.
+* **Run output:** tippecanoe prints a message when it drops or merges features; read it, don't skip it.
+
+## Go deeper
+
+- https://github.com/felt/tippecanoe
+- https://docs.protomaps.com/pmtiles/
+- https://flatgeobuf.org/
