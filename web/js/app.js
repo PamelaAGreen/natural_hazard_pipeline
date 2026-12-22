@@ -36,6 +36,12 @@
     },
   };
 
+  // Whole numbers and whole dollars, for popups (the legend uses the short forms above)
+  const FORMATS_FULL = {
+    int: (v) => Math.round(Number(v)).toLocaleString('en-US'),
+    usd: (v) => '$' + Math.round(Number(v)).toLocaleString('en-US'),
+  };
+
   const bandById = (id) => C.bands.find((b) => b.id === id);
   const metricById = (id) => C.metrics.find((m) => m.id === id);
   const scaleById = (id) => C.scales.find((s) => s.id === id);
@@ -288,6 +294,46 @@
   }
 
   // ---------------------------------------------------------------- controls
+  // Click a feature of an overlay that has a popup: the text comes from the
+  // builder named in config.js. Built with text nodes, never HTML strings.
+  function addPopups() {
+    for (const overlay of C.overlays) {
+      if (!overlay.popup) continue;
+      const builder = C[overlay.popup];
+      const clickable = overlay.layers.filter((l) => l.type === 'fill' || l.type === 'circle').map((l) => l.id);
+      for (const id of clickable) {
+        map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer'; });
+        map.on('mouseleave', id, () => { map.getCanvas().style.cursor = ''; });
+        map.on('click', id, (e) => {
+          if (!e.features || !e.features.length) return;
+          const { title, lines } = builder.rows(e.features[0].properties, FORMATS_FULL);
+          const box = document.createElement('div');
+          box.className = 'popup';
+          const h = document.createElement('p');
+          h.className = 'popup-title';
+          h.textContent = title;
+          box.appendChild(h);
+          const dl = document.createElement('dl');
+          for (const [label, value] of lines) {
+            const row = document.createElement('div');
+            if (label) {
+              const dt = document.createElement('dt');
+              dt.textContent = label;
+              row.appendChild(dt);
+            }
+            const dd = document.createElement('dd');
+            dd.textContent = value;
+            if (!label) dd.className = 'popup-lead';
+            row.appendChild(dd);
+            dl.appendChild(row);
+          }
+          box.appendChild(dl);
+          new maplibregl.Popup({ maxWidth: '300px' }).setLngLat(e.lngLat).setDOMContent(box).addTo(map);
+        });
+      }
+    }
+  }
+
   function buildControls() {
     const bandBox = $('band-buttons');
     for (const band of C.bands) {
@@ -479,6 +525,7 @@
     subbasins = await subbasinsReady;
 
     addMapLayers(urls);
+    addPopups();
     update();
 
     // Handles for part 2 (the About panel) and for testing

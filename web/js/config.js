@@ -16,6 +16,10 @@ const COLORS = {
   structSfha: '#a50f15',  // structure in the 100-year (SFHA): dark red
   structPct02: '#f28e1c', // structure with additional risk in a 500-year flood: orange
   structOutside: '#8c8c8c', // structure outside both: grey
+  // Building outlines use the same red and orange as the NSI points, so one
+  // color means one flood band on both layers.
+  buildingOutside: '#e6d6ad',   // matched building outside both: light tan
+  buildingUnmatched: '#a3a3a3', // building with no NSI record: grey, whatever its band
   gap: '#D55E00',         // gauge-gap outline
   gaugeStream: '#222222',
   gaugeCoastal: '#009E73',
@@ -25,7 +29,7 @@ const CONFIG = {
   basemapStyle: 'https://tiles.openfreemap.org/styles/positron',
 
   // Shown in the map's attribution control, next to the basemap's own credit.
-  attribution: 'Data: FEMA NFHL, USACE NSI, USGS',
+  attribution: 'Data: FEMA NFHL, USACE NSI, USGS; Overture Maps Foundation, © OpenStreetMap contributors',
 
   map: {
     minZoom: 7,                 // the subbasin tiles start at zoom 7
@@ -41,6 +45,7 @@ const CONFIG = {
     flood_zones: { url: 'data/flood_zones.pmtiles', layer: 'flood_zones' },
     gauges:      { url: 'data/gauges.pmtiles',      layer: 'gauges' },
     structures:  { url: 'data/structures.pmtiles',  layer: 'structures' },
+    buildings:   { url: 'data/buildings.pmtiles',   layer: 'buildings' },
   },
 
   // Flood bands. A subbasin value is the sum of the column "<part>_<metric suffix>"
@@ -108,11 +113,51 @@ const CONFIG = {
     { name: 'gauge-coastal', shape: 'diamond', color: COLORS.gaugeCoastal },
   ],
 
+  // Building popup text. The tiles leave out empty values, so every field is
+  // read as "maybe missing" and a missing one is simply not shown.
+  //   bands        flood_band value -> label, as the legend and toggles say it
+  //   nsiBands     the same bands as a short phrase, for the "NSI point method" line
+  //   rows(p, f)   the lines of the popup for the feature properties p; f has the
+  //                formatters int and usd. Returns { title, lines: [[label, value]] }.
+  buildingPopup: {
+    bands: { 'SFHA': '100-year (SFHA)', '0.2 PCT': 'Additional risk in a 500-year flood', 'OUTSIDE': 'Outside both' },
+    nsiBands: { 'SFHA': '100-year (SFHA)', '0.2 PCT': 'additional risk in a 500-year flood', 'OUTSIDE': 'outside' },
+    rows(p, f) {
+      const has = (v) => v !== undefined && v !== null && v !== '';
+      const band = (v) => (has(v) ? (this.bands[v] || v) : null);
+      const lines = [];
+      const pair = (label, under, over) => {
+        if (!has(under) && !has(over)) return;
+        const part = (v, text) => (has(v) ? f.int(v) + ' ' + text : 'unknown ' + text);
+        lines.push([label, part(under, 'under 65') + ', ' + part(over, 'aged 65 and over')]);
+      };
+      if (!(p.matched === true || p.matched === 'true')) {
+        lines.push(['', 'No NSI record']);
+        if (has(p.class)) lines.push(['Overture class', p.class]);
+        if (has(p.flood_band)) lines.push(['Flood band', band(p.flood_band)]);
+        return { title: 'Building (Overture outline)', lines };
+      }
+      if (has(p.flood_band)) lines.push(['Flood band', band(p.flood_band)]);
+      if (has(p.flood_band_nsi) && p.flood_band_nsi !== p.flood_band) {
+        lines.push(['NSI point method', this.nsiBands[p.flood_band_nsi] || p.flood_band_nsi]);
+      }
+      if (has(p.use_type)) lines.push(['Use type', p.use_type]);
+      if (has(p.occ_codes)) lines.push(['Occupancy codes', p.occ_codes]);
+      if (has(p.n_nsi)) lines.push(['NSI structures', f.int(p.n_nsi)]);
+      if (has(p.val_struct)) lines.push(['Structure value', f.usd(p.val_struct) + ' (USACE modeled estimate)']);
+      pair('Night population (2 AM)', p.pop2amu65, p.pop2amo65);
+      pair('Day population (2 PM)', p.pop2pmu65, p.pop2pmo65);
+      return { title: 'Building (Overture outline)', lines };
+    },
+  },
+
   // Overlay layers, in drawing order. Each entry is a toggle in the panel.
   //   layers      MapLibre layer specs (the source is added for you)
   //   belowLabels draw under the basemap's place names
   //   aboveGap    draw above the gauge-gap outline
   //   legend      rows shown while the overlay is on (kind: swatch|circle|diamond)
+  //   popup       optional: the name of a popup builder in this file (clicking a
+  //               feature of the overlay's layers opens it)
   overlays: [
     {
       id: 'flood_zones',
@@ -133,6 +178,51 @@ const CONFIG = {
       legend: [
         { kind: 'swatch', color: COLORS.sfha,  label: '100-year (SFHA)' },
         { kind: 'swatch', color: COLORS.pct02, label: 'Additional risk in a 500-year flood' },
+      ],
+    },
+    {
+      id: 'buildings',
+      label: 'Buildings (Overture outlines)',
+      note: 'zoom 13 and closer',
+      source: 'buildings',
+      defaultOn: true,
+      belowLabels: true,
+      aboveGap: false,
+      popup: 'buildingPopup',
+      layers: [
+        {
+          id: 'buildings-fill',
+          type: 'fill',
+          'source-layer': 'buildings',
+          minzoom: 13,
+          paint: {
+            // not matched (or no matched value) is grey whatever the band
+            'fill-color': ['case',
+              ['!=', ['get', 'matched'], true], COLORS.buildingUnmatched,
+              ['match', ['get', 'flood_band'],
+                'SFHA', COLORS.structSfha,
+                '0.2 PCT', COLORS.structPct02,
+                COLORS.buildingOutside]],
+            'fill-opacity': 0.9,
+          },
+        },
+        {
+          id: 'buildings-outline',
+          type: 'line',
+          'source-layer': 'buildings',
+          minzoom: 14,
+          paint: {
+            'line-color': '#000000',
+            'line-opacity': 0.3,
+            'line-width': ['interpolate', ['linear'], ['zoom'], 14, 0.3, 17, 0.8],
+          },
+        },
+      ],
+      legend: [
+        { kind: 'swatch', color: COLORS.structSfha,       label: '100-year (SFHA)' },
+        { kind: 'swatch', color: COLORS.structPct02,      label: 'Additional risk in a 500-year flood' },
+        { kind: 'swatch', color: COLORS.buildingOutside,  label: 'Outside both' },
+        { kind: 'swatch', color: COLORS.buildingUnmatched, label: 'No NSI record (any flood band)' },
       ],
     },
     {
