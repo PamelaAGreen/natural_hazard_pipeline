@@ -1,5 +1,6 @@
 # CLAUDE.md
 @rules/01-rules.md
+@rules/02-web.md
 ## Environment
 - When YOU execute a shell command (ogr2ogr, duckdb, python), run it as:
   mamba run -n mgis <command>
