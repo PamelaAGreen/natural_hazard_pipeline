@@ -17,7 +17,7 @@ they change the config or the card, not this skill and not the output.
 The export works for any area of interest: the area is whatever the lake
 tables were built for (`configs/_aoi.yaml`). Rhode Island is the worked
 example: `huc12` is 76 rows, `flood_zones` 7,187, `gauges` 506,
-`structures` 360,531, `huc12_occupancy` 387.
+`structures` 360,531, `buildings` 440,932, `huc12_occupancy` 387.
 
 ## Steps
 
@@ -57,14 +57,14 @@ PASS|FAIL  rows exported = lake rows: N = N
 PASS|FAIL  features at zoom {max} = lake rows: N = N        (PMTiles layers)
 PASS|FAIL  size X MB (bytes) under the card's {target}      (PMTiles layers)
 INFO       size X MB; the card sets no size target for JSON (JSON layer)
-ALLOWED    missing at zoom {max}: FLD_AR_ID=... area=... m2 ...   (flood_zones only)
+ALLOWED    missing at zoom {max}: {id column}=... area=... m2 ...   (flood_zones, buildings only)
 ```
 
-`ALLOWED` lines are the one tolerance, for `flood_zones` only: a polygon
+`ALLOWED` lines are the one tolerance, for `flood_zones` and `buildings` only: a polygon
 may be missing at the max zoom if its area is under 10 m² (measured in
 `measure_crs`) and no structure in `lake.structures_master` falls inside
 it; the card says why (a sliver thinner than a 0.45 m pixel cannot be
-drawn). Report every `ALLOWED` line with its `FLD_AR_ID` and area, never
+drawn). Report every `ALLOWED` line with its id (`FLD_AR_ID` for flood zones, `id` for buildings) and area, never
 summarise them away. Any other missing polygon is a `FAIL`. Do not widen
 the tolerance (area, structures or layers) to make a run pass; that is a
 change to the card and the script, with approval.

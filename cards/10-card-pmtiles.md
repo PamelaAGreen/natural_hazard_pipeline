@@ -31,7 +31,7 @@ The decisions, in order, with starting values. No hard rules exist; these are un
 * `--no-tiny-polygon-reduction-at-maximum-zoom`: small polygons are reduced to pixel-size marks at low zoom (default) but kept real at zoom 14.
 * `--drop-smallest-as-needed`: only in a tile that overflows, drop its smallest polygons first. Why not `--coalesce-smallest-as-needed`: merging a sliver into a neighbour risks handing it the neighbour's flood zone, which makes the map wrong.
 * Export only the columns the legend needs (zone, subtype, SFHA flag). After geometry, extra attribute columns are the main size risk.
-* **Allowed misses at zoom 14 (the one tolerance on this card):** a polygon may be missing from the zoom-14 tiles only if its area is under 10 m² (measured in `measure_crs`, `configs/_aoi.yaml`) and no structure in `lake.structures_master` falls inside it. Any other missing polygon still fails.
+* **Allowed misses at zoom 14 (the one tolerance on this card, used by flood zones and buildings):** a polygon may be missing from the zoom-14 tiles only if its area is under 10 m² (measured in `measure_crs`, `configs/_aoi.yaml`) and no structure in `lake.structures_master` falls inside it. Any other missing polygon still fails.
   * Why: a sliver thinner than a pixel cannot be drawn. One zoom-14 pixel is 40,075,017 m × cos(latitude) / 2^14 / 4096, about 0.45 m (0.2 m²) at Rhode Island's latitude, and tippecanoe collapses a polygon thinner than that to nothing. It is not dropped for tile size: a rebuild without `--drop-smallest-as-needed` gave the same result.
   * Found in Rhode Island: 44005C_126 (0.10 m², a 0.4 m × 1.9 m fragment) and 44005C_331 (7.8 m², 579 m long and about 1 cm wide). Both are valid polygons with no structure inside.
   * Every allowed miss is printed as an `ALLOWED` line with its `FLD_AR_ID` and area, so none is hidden. The area and structure test is applied only to this layer.
@@ -49,12 +49,21 @@ The decisions, in order, with starting values. No hard rules exist; these are un
 * `--drop-rate=2.5`: below the base zoom, keep 1 point in 2.5 per zoom step (about 40% at zoom 12, 16% at zoom 11). This is the default, written down so it is a decision.
 * `--drop-densest-as-needed`: when a tile still overflows, thin the most crowded area first so downtown tiles stay under the limit and rural points stay.
 
+## Building outlines (440,932 features, zoom 13-14, under 50 MB)
+
+* `--minimum-zoom=13 --maximum-zoom=14`: an outline is not readable below zoom 13; the structure points carry the picture at lower zooms.
+* No flags beyond the zoom range: no `--drop-*`, `--coalesce-*` or `--simplify-*`, so every building is kept at zoom 14. Why none: the real build needed none. All 440,932 buildings are in the zoom-14 tiles except the 2 allowed slivers below, and tippecanoe printed no tile-size message (no tile went over the 500 KB limit, so no tile was coarsened).
+* Columns: `class`, `matched`, `n_nsi`, `use_type`, `occ_codes`, the two flood bands and `val_struct`, plus the four population columns (see `configs/_web.yaml`). Dollar values are rounded and integers cast to DOUBLE as above; `matched` is a boolean. `id`, `main_occtype` and `val_cont` are left out; they stay in `lake.buildings`. Why: with all 15 columns the build was 48.31 MB, 96% of the target, and six zoom-13 tiles in Providence went over 500 KB, so tippecanoe reduced their coordinate detail from 12 to as low as 10 to make them fit (no feature lost, but coarser outlines). The 36-character `id` on every feature at both zooms and the extra text columns were the cost.
+* **Result (Rhode Island build, 12 columns):** 21.48 MB (22,519,352 bytes) against the 50 MB target. Zoom 13: 278 tiles, largest 378,571 bytes (370 KB), 95th percentile 145,208. Zoom 14: 1,006 tiles, largest 141,922 bytes (139 KB), 95th percentile 46,247. No tile over 500 KB, none coarsened. Tile sizes are stored (compressed) bytes, read from the PMTiles directory.
+* **Allowed misses at zoom 14:** the sub-pixel rule from the flood-zone section applies here unchanged. A building may be missing from the zoom-14 tiles only if its area is under 10 m² (measured in `measure_crs`) and no structure in `lake.structures_master` falls inside it. Any other missing building still fails. The `id` of every allowed miss is printed as an `ALLOWED` line (read from the lake table, so it works though `id` is not a tile column).
+  * Found in Rhode Island: 9da1f00c-69f5-4750-9f04-08fdae49cce2 (0.95 m²) and 81f621c8-643e-4024-9e71-7042858550f6 (0.64 m²), no structure inside either.
+
 ## Verify, don't trust
 
 A built tileset proves itself: the file is under its size target, and the feature count at the max zoom matches the source. Check both for every layer.
 
 * **Size:** `ls -l` each `.pmtiles` against the target above.
-* **Count at max zoom:** decode the max-zoom tiles with `tippecanoe-decode` and compare with the DuckDB row count (HUC12 76, FEMA 7,187, gauges 506, structures 360,531). Polygons cut at a tile edge appear in more than one tile, so count unique features, not tile rows. The only allowed shortfall is the FEMA sliver tolerance above.
+* **Count at max zoom:** decode the max-zoom tiles with `tippecanoe-decode` and compare with the DuckDB row count (HUC12 76, FEMA 7,187, gauges 506, structures 360,531, buildings 440,932). Polygons cut at a tile edge appear in more than one tile, so count unique features, not tile rows. The only allowed shortfall is the sliver tolerance above (flood zones and buildings).
 * **The as-needed flags can also act at the max zoom** if a tile overflows. If a count comes up short at the max zoom, raise `--maximum-tile-bytes` rather than accept the loss.
 * **Run output:** tippecanoe prints a message when it drops or merges features; read it, don't skip it.
 

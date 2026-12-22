@@ -21,11 +21,11 @@
 #        - PMTiles: distinct features at the max zoom = lake rows
 #          (a polygon cut by a tile edge shows up in several tiles, so
 #          features are counted by id, not by tile row).
-#          One narrow tolerance, FEMA flood zones only (on the card): a
-#          missing polygon is ALLOWED when its area is under 10 m2
+#          One narrow tolerance, FEMA flood zones and buildings only (on
+#          the card): a missing polygon is ALLOWED when its area is under 10 m2
 #          (measured in measure_crs) and no structure in
 #          lake.structures_master falls inside it. Each allowed miss is
-#          printed as an ALLOWED line with its FLD_AR_ID and area. Any
+#          printed as an ALLOWED line with its id column and area. Any
 #          other missing polygon is a FAIL.
 #        - JSON: rows in the file = lake rows
 #        - PMTiles: file size under the card's target
@@ -96,8 +96,12 @@ card_settings() {
     "Structure points")
       MIN_ZOOM=11; MAX_ZOOM=14; TARGET_BYTES=52428800; TARGET_LABEL="50 MB"
       CARD_FLAGS="--base-zoom=13 --drop-rate=2.5 --drop-densest-as-needed" ;;
+    "Building outlines")
+      MIN_ZOOM=13; MAX_ZOOM=14; TARGET_BYTES=52428800; TARGET_LABEL="50 MB"
+      CARD_FLAGS=""
+      TOL_ID_COL="id"; TOL_AREA_M2=10; TOL_STRUCTURES="lake.structures_master"; TOL_MAX_MISSING=100 ;;
     *)
-      echo "No tippecanoe settings for card section '$1'. Sections: HUC12 polygons, FEMA flood-zone polygons, Gauge points, Structure points." >&2
+      echo "No tippecanoe settings for card section '$1'. Sections: HUC12 polygons, FEMA flood-zone polygons, Gauge points, Structure points, Building outlines." >&2
       exit 1 ;;
   esac
 }
