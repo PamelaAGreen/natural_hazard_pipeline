@@ -1,0 +1,130 @@
+# The web export: which lake tables become web layers, and which columns each keeps.
+# Read by the web export step. Tippecanoe settings are NOT here; each layer
+# points to its section in cards/10-card-pmtiles.md.
+#
+# This config only selects and rounds columns. Every rule (flood band,
+# occupancy groups, filters for totals) stays in transform/. The one filter
+# that looks like a rule, the flood_zones WHERE, repeats the 0.2% band rule
+# from transform/10_structures_master.sql only to choose which polygons to
+# draw; it does not define the band. If that rule changes there, change it here.
+#
+# Entry fields:
+#   name       layer id, used in logs
+#   source     lake table, read by name
+#   filter     SQL WHERE clause, or none for all rows
+#   columns    plain column names, or {name, round: 0} to round a dollar
+#              value to whole dollars (cast to integer). Nothing is derived.
+#              A layer with geometry also keeps its geometry column; it is
+#              not listed.
+#   output     format and path under web/data/
+#   layer      fixed layer name inside the tiles (tippecanoe --layer)
+#   card       section of cards/10-card-pmtiles.md that holds the tippecanoe
+#              settings; none for a layer that is not tiles
+#
+# Data is read from the lake in EPSG:4326 (silver_crs, configs/_aoi.yaml) and
+# not reprojected.
+
+layers:
+  - name: huc12
+    source: lake.huc12_summary
+    filter: none
+    columns:
+      - huc12
+      - name
+      - areasqkm
+      - n_gauges_stream
+      - n_gauges_coastal
+      - sfha_n_struct
+      - {name: sfha_val_struct, round: 0}
+      - {name: sfha_val_cont, round: 0}
+      - sfha_pop_night
+      - sfha_pop_day
+      - pct02_n_struct
+      - {name: pct02_val_struct, round: 0}
+      - {name: pct02_val_cont, round: 0}
+      - pct02_pop_night
+      - pct02_pop_day
+      - out_n_struct
+      - {name: out_val_struct, round: 0}
+      - {name: out_val_cont, round: 0}
+      - out_pop_night
+      - out_pop_day
+    output:
+      format: pmtiles
+      path: web/data/huc12.pmtiles
+    layer: huc12
+    card: HUC12 polygons
+
+  - name: huc12_occupancy
+    source: lake.huc12_occupancy
+    filter: none
+    columns:
+      - huc12
+      - flood_band
+      - occ_group
+      - n_struct
+      - {name: val_struct, round: 0}
+      - {name: val_cont, round: 0}
+      - pop2amu65
+      - pop2amo65
+      - pop2pmu65
+      - pop2pmo65
+    output:
+      format: json
+      path: web/data/huc12_occupancy.json
+    layer: none        # JSON table, no geometry, not tiled
+    card: none
+
+  - name: flood_zones
+    source: lake.silver_fema_nfhl
+    filter: "SFHA_TF = 'T' OR (FLD_ZONE = 'X' AND ZONE_SUBTY IN ('0.2 PCT ANNUAL CHANCE FLOOD HAZARD', 'AREA WITH REDUCED FLOOD RISK DUE TO LEVEE'))"
+    columns:
+      - FLD_ZONE
+      - ZONE_SUBTY
+      - SFHA_TF
+    output:
+      format: pmtiles
+      path: web/data/flood_zones.pmtiles
+    layer: flood_zones
+    card: FEMA flood-zone polygons
+
+  - name: gauges
+    source: lake.silver_usgs_gauge_locations
+    filter: "site_type_code IN ('ST', 'ST-TS', 'OC-CO')"
+    columns:
+      - id
+      - monitoring_location_name
+      - site_type_code
+      - drainage_area
+    output:
+      format: pmtiles
+      path: web/data/gauges.pmtiles
+    layer: gauges
+    card: Gauge points
+
+  - name: structures
+    source: lake.structures_master
+    filter: "in_aoi AND NOT is_phantom"
+    columns:
+      - fd_id
+      - occtype
+      - flood_band
+      - fema_zone
+      - huc12
+      - {name: val_struct, round: 0}
+      - pop2amu65
+      - pop2amo65
+      - pop2pmu65
+      - pop2pmo65
+    output:
+      format: pmtiles
+      path: web/data/structures.pmtiles
+    layer: structures
+    card: Structure points
+
+notes: >
+  Row counts at design time: huc12 76, huc12_occupancy 387, flood_zones 7,187,
+  gauges 506 (475 ST, 4 ST-TS, 27 OC-CO), structures 360,531.
+  The dollar columns are USACE modeled estimates (val_struct, val_cont), not
+  assessed or market values; rounding to whole dollars only shortens the text.
+  Every column name was checked against DESCRIBE of the lake table.
