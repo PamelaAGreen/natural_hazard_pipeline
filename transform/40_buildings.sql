@@ -20,8 +20,8 @@
 --   n_nsi          number of points
 --   val_struct, val_cont, pop2amu65, pop2amo65, pop2pmu65, pop2pmo65
 --                  sums over the points
---   flood_band     the highest risk among the points: 'SFHA', then
---                  '0.2 PCT', then 'OUTSIDE'
+--   flood_band_nsi the highest risk among the points: 'SFHA', then
+--                  '0.2 PCT', then 'OUTSIDE'; NULL when unmatched
 --   use_type       'Residential' if every point's base occtype (the part
 --                  before the first '-') starts with RES; 'Non-residential'
 --                  if none does; 'Mixed' otherwise
@@ -30,7 +30,35 @@
 --   main_occtype   the occtype of the point with the largest val_struct
 --                  (ties: lowest fd_id)
 --   Buildings with no NSI point: n_nsi 0, matched false, use_type,
---   occ_codes, main_occtype, flood_band and the sums are NULL.
+--   occ_codes, main_occtype, flood_band_nsi and the sums are NULL.
+--
+-- FLOOD BAND FROM THE OUTLINE (design, verbatim): flood_band comes from the
+--   building outline, not from its NSI points. FEMA's rule is that a
+--   building is in the flood zone if any part of it touches the zone, with
+--   no minimum overlap; water reaching one corner floods the building. So:
+--     'SFHA'     the outline intersects any lake.silver_fema_nfhl polygon
+--                with SFHA_TF = 'T';
+--     '0.2 PCT'  else, it intersects a polygon with FLD_ZONE = 'X' and
+--                ZONE_SUBTY '0.2 PCT ANNUAL CHANCE FLOOD HAZARD' or
+--                'AREA WITH REDUCED FLOOD RISK DUE TO LEVEE';
+--     'OUTSIDE'  otherwise.
+--   Every building gets one, matched or not: a building with no NSI point
+--   still has an outline band. Method: a bbox prefilter, an inner join that
+--   keeps the highest-risk match per building, then a LEFT JOIN back by id.
+--   The test runs in the stored CRS (a containment/touch test, not a
+--   measurement).
+--
+-- WHY BOTH BANDS: flood_band_nsi is kept beside flood_band to show how point
+--   data underrepresents the structures in each zone: an NSI point sits at
+--   one spot inside the footprint, so a building that only touches a zone
+--   is 'OUTSIDE' by its point. huc12_summary and huc12_occupancy still count
+--   NSI points (by the point's flood_band in lake.structures_master), so
+--   building-level totals and subbasin totals differ.
+--
+-- SENSITIVITY (measured at design time): shrinking each outline inward by 1 m
+--   (negative buffer in EPSG:5070) still leaves 96.1% of SFHA buildings and
+--   97.3% of 500-year buildings touching the zone, so about 4% of SFHA
+--   buildings (3% of 500-year) depend on a marginal touch.
 --
 -- WHY THESE RULES:
 --   flood_band is the highest risk because a planner needs to know if any
@@ -46,11 +74,12 @@
 --
 -- COLUMNS:
 --   id, class (Overture), matched, n_nsi, use_type, occ_codes,
---   main_occtype, flood_band, val_struct, val_cont, pop2amu65, pop2amo65,
---   pop2pmu65, pop2pmo65, geometry (Overture, as it is)
+--   main_occtype, flood_band_nsi, flood_band, val_struct, val_cont,
+--   pop2amu65, pop2amo65, pop2pmu65, pop2pmo65, geometry (Overture, as it is)
 --
--- SURVIVORSHIP: Overture wins id, class and geometry (the table's subject
---   is the building); NSI supplies every other column.
+-- SURVIVORSHIP: Overture wins id, class, geometry and flood_band (the
+--   table's subject is the building); FEMA supplies the polygons flood_band
+--   tests against; NSI supplies every other column.
 CREATE OR REPLACE TABLE lake.buildings AS
 WITH aoi_counties AS (
   SELECT geometry
@@ -58,7 +87,7 @@ WITH aoi_counties AS (
   WHERE GEOID IN ('44001', '44003', '44005', '44007', '44009')
 ),
 aoi_buildings AS (
-  SELECT b.id, b.class, b.geometry
+  SELECT b.id, b.class, b.geometry, b.bbox
   FROM lake.silver_overture_buildings b
   WHERE EXISTS (SELECT 1 FROM aoi_counties c WHERE ST_Intersects(b.geometry, c.geometry))
 ),
@@ -88,6 +117,25 @@ agg AS (
          sum(pop2pmo65)::BIGINT AS pop2pmo65
   FROM pts
   GROUP BY building_id
+),
+fema_bands AS (
+  SELECT f.geometry, f.bbox,
+         CASE WHEN f.SFHA_TF = 'T' THEN 1
+              WHEN f.FLD_ZONE = 'X'
+               AND f.ZONE_SUBTY IN ('0.2 PCT ANNUAL CHANCE FLOOD HAZARD',
+                                    'AREA WITH REDUCED FLOOD RISK DUE TO LEVEE') THEN 2
+         END AS band_rank
+  FROM lake.silver_fema_nfhl f
+),
+outline_band AS (
+  SELECT b.id, min(f.band_rank) AS band_rank
+  FROM aoi_buildings b
+  JOIN fema_bands f
+    ON f.band_rank IS NOT NULL
+   AND b.bbox.xmin <= f.bbox.xmax AND b.bbox.xmax >= f.bbox.xmin
+   AND b.bbox.ymin <= f.bbox.ymax AND b.bbox.ymax >= f.bbox.ymin
+   AND ST_Intersects(b.geometry, f.geometry)
+  GROUP BY b.id
 )
 SELECT b.id,
        b.class,
@@ -96,7 +144,8 @@ SELECT b.id,
        a.use_type,
        a.occ_codes,
        a.main_occtype,
-       a.flood_band,
+       a.flood_band AS flood_band_nsi,
+       CASE o.band_rank WHEN 1 THEN 'SFHA' WHEN 2 THEN '0.2 PCT' ELSE 'OUTSIDE' END AS flood_band,
        a.val_struct,
        a.val_cont,
        a.pop2amu65,
@@ -105,4 +154,5 @@ SELECT b.id,
        a.pop2pmo65,
        b.geometry
 FROM aoi_buildings b
-LEFT JOIN agg a ON a.building_id = b.id;
+LEFT JOIN agg a ON a.building_id = b.id
+LEFT JOIN outline_band o ON o.id = b.id;
