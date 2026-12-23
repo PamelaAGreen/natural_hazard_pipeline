@@ -667,6 +667,76 @@ land_esrijson() {
   finish_vector "$layer" "$cfg" "$tmp" "$out"
 }
 
+# 16: ArcGIS REST query by attribute (filter.where, with AOI tokens), paged
+# by id ranges, not by offset: each request asks for
+#   (where) AND <id field> > <last id seen>, ordered by the id field,
+# page_size rows, and the script sleeps page_pause_seconds between
+# requests. Every request goes through ${CURL[@]} (same retry and
+# CURL_MAX_TIME cap as the other downloads). Each page is saved, read as
+# ESRIJSON into its own Parquet part, and the parts are combined in DuckDB.
+land_arcgis_paged() {
+  local layer="$1" cfg="$2" url page_size pause order_by oid where expected got
+  local out tmp page ptmp count last=0 newest more n=0 list=""
+  local pages=() parts=()
+  url=$(cfg_require "$cfg" source url)
+  page_size=$(cfg_require "$cfg" source page_size)
+  [[ "$page_size" =~ ^[1-9][0-9]*$ ]] || die "$cfg: source.page_size '$page_size' is not a positive integer"
+  pause=$(cfg_require "$cfg" source page_pause_seconds)
+  [[ "$pause" =~ ^[0-9]+$ ]] || die "$cfg: source.page_pause_seconds '$pause' is not a whole number"
+  order_by=$(cfg_require "$cfg" source order_by)
+  [[ "$order_by" =~ ^([A-Za-z_][A-Za-z_0-9]*)\ ASC$ ]] \
+    || die "$cfg: source.order_by '$order_by' must be '<id field> ASC' to page by id ranges"
+  oid="${BASH_REMATCH[1]}"
+  [[ "$(cfg_value "$cfg" filter bbox)" == "none" ]] || die "$cfg: this method filters by filter.where, so filter.bbox must be 'none'"
+  where=$(expand_aoi_tokens "$(cfg_require "$cfg" filter where)")
+  out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
+
+  # How many features the service says match, to prove paging got them all
+  expected=$("${CURL[@]}" "$url" --data-urlencode "where=${where}" \
+    --data-urlencode "returnCountOnly=true" --data-urlencode "f=json" | jq -r '.count')
+  [[ "$expected" =~ ^[0-9]+$ ]] || die "the service gave no count for: ${where} (got '${expected}')"
+  echo "Service reports ${expected} features for: ${where}"
+
+  claim_temp "$tmp"
+  while :; do
+    n=$((n + 1))
+    page=$(printf '%s/%s_page_%04d.json' "$TMP_DIR" "$layer" "$n")
+    ptmp="${page%.json}.parquet"
+    claim_temp "$page" "$ptmp"
+    "${CURL[@]}" -o "$page" "$url" \
+      --data-urlencode "where=(${where}) AND ${oid} > ${last}" \
+      --data-urlencode "outFields=*" --data-urlencode "outSR=4326" \
+      --data-urlencode "orderByFields=${oid} ASC" \
+      --data-urlencode "resultRecordCount=${page_size}" \
+      --data-urlencode "f=json"
+    # ArcGIS reports errors inside an HTTP 200 body
+    if ! jq -e 'has("features")' "$page" > /dev/null; then
+      show_head "$page"
+      die "page ${n}: the service sent no features"
+    fi
+    count=$(jq '.features | length' "$page")
+    if [[ "$count" -eq 0 ]]; then rm -f "$page"; break; fi
+    newest=$(jq -r --arg f "$oid" '[.features[].attributes[$f]] | max' "$page")
+    [[ "$newest" =~ ^[0-9]+$ && "$newest" -gt "$last" ]] || die "page ${n}: ${oid} did not advance past ${last} (got '${newest}')"
+    more=$(jq -r '.exceededTransferLimit // false' "$page")
+    ogr2ogr -f Parquet "$ptmp" "ESRIJSON:${page}" -lco COMPRESSION=ZSTD
+    pages+=("$page"); parts+=("$ptmp"); list+="${list:+,}'${ptmp}'"
+    last="$newest"
+    echo "Page ${n}: ${count} features, ${oid} up to ${last}"
+    # Fewer rows than asked and no transfer-limit flag: that was the last page
+    [[ "$count" -ge "$page_size" || "$more" == "true" ]] || break
+    sleep "$pause"
+  done
+  [[ ${#parts[@]} -gt 0 ]] || die "the service returned no features for: ${where}"
+
+  duckdb -c "INSTALL spatial; LOAD spatial;
+    COPY (SELECT * FROM read_parquet([${list}], union_by_name = true))
+    TO '${tmp}' (FORMAT parquet, COMPRESSION zstd);"
+  got=$(count_rows "$tmp")
+  [[ "$got" == "$expected" ]] || die "landed $got rows but the service reports $expected; bronze file left untouched"
+  finish_vector "$layer" "$cfg" "$tmp" "$out" "${pages[@]}" "${parts[@]}"
+}
+
 # 14: CONUS ZIP downloaded first (the .tif inside is deflated, so it
 # can't be windowed remotely), windowed to the AOI as a COG, then the
 # four-item run checklist from the config notes
@@ -738,6 +808,7 @@ method_for() {
     usace_nsi_structures)  echo "land_nsi|curl fmt=fs to data/_tmp, ogr2ogr GeoJSONSeq" ;;
     usgs_wbd_huc12)        echo "land_esrijson|ogr2ogr ESRIJSON query, AOI envelope" ;;
     mrlc_land_cover)       echo "land_mrlc|curl ZIP to data/_tmp, gdal_translate COG, checklist" ;;
+    usa_structures)        echo "land_arcgis_paged|ArcGIS REST query, state where, paged by OBJECTID ranges" ;;
     *)                     echo "" ;;
   esac
 }

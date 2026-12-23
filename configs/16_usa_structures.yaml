@@ -1,0 +1,56 @@
+name: usa_structures
+description: USA Structures building polygons (FEMA / Oak Ridge National Laboratory) for the AOI's state, with every service field.
+
+tool: ogr2ogr
+
+source:
+  url: https://services2.arcgis.com/FiaPA4ga0iQKduv3/ArcGIS/rest/services/USA_Structures_View/FeatureServer/0/query   # layer 0 of USA_Structures_View; no API key
+  # Same ArcGIS REST method as config 13 (ESRIJSON, f=json, outSR=4326,
+  # outFields=*), but filtered by attribute (filter.where), not by envelope.
+  page_size: 2000          # the service's maxRecordCount; one request per 2,000 features
+  page_pause_seconds: 2    # pause between pages; the server is shared, so be polite
+  order_by: OBJECTID ASC   # stable paging order (the layer's OID field)
+
+filter:
+  bbox: none
+  where: "STATE_FIPS = '{state_fips}'"   # {state_fips} comes from configs/_aoi.yaml; STATE_FIPS is text, zero-padded ("44")
+
+output:
+  dir: data/bronze
+  file: bronze_usa_structures.parquet
+  format: geoparquet
+
+crs:
+  storage: EPSG:4326
+  native: EPSG:4326   # what we receive (outSR=4326); the service stores Web Mercator (3857)
+
+notes: >
+  Run by hand, not in the nightly (large, and the service changes rarely):
+  scripts/01_ingest_bronze.sh usa_structures
+  Source: FEMA Geospatial Response Office and Oak Ridge National Laboratory
+  (ORNL), the USA Structures building polygons. The service holds
+  structures over 450 sq ft, per FEMA's description. The downloadable
+  state geodatabases are older (2023); this service is newer. Service data
+  last edited 2026-10-29 (layer edited 2026-11-16). The layer description
+  still says Alaska, but the layer is nationwide (OBJECTID 1 is in Alaska;
+  state 44 returns rows).
+  Probe (2026-12-23): 397,288 features for STATE_FIPS = '44'.
+  Keep every field as returned (35). Bronze stays raw.
+  PRIVACY: PROP_ADDR, PROP_CITY and PROP_ZIP are street addresses. They must
+  never be exported to the web (not in configs/_web.yaml, not in any tiles or
+  JSON).
+  The service stores Web Mercator; outSR=4326 has the server reproject, as in
+  config 13. Shape__Area and Shape__Length are computed in that storage CRS,
+  so they are inflated; use SQFEET or SQMETERS, or recompute in silver.
+  PROD_DATE and IMAGE_DATE arrive as epoch milliseconds.
+  Paged by OBJECTID ranges, not by offset: each request asks for
+  (filter.where) AND OBJECTID > last id seen, ordered by OBJECTID, page_size
+  rows, with page_pause_seconds between requests. Every request uses the
+  same curl retry and --max-time cap as the other downloads.
+  The run compares the landed row count with the service's returnCountOnly
+  count and fails if they differ.
+  First run (2026-12-23, Rhode Island, CURL_MAX_TIME=300): 397,288 rows,
+  matching the service's count; 75,550,506 bytes (about 72 MiB); geometry
+  type Multi Polygon, EPSG:4326; 199 requests of up to 2,000 rows (the last
+  1,288), 2 s apart; 1,004 s (about 17 minutes) from start to finish. The
+  temp pages in data/_tmp/ were removed after the bronze file was replaced.
