@@ -1,10 +1,10 @@
 name: overture_buildings
-description: Building footprints for the AOI from the Overture 2026-10-21 release.
+description: Building footprints for the AOI from the Overture 2026-12-16 release.
 
 tool: duckdb
 
 source:
-  url: s3://overturemaps-us-west-2/release/2026-10-21.0/theme=buildings/type=building/*
+  url: s3://overturemaps-us-west-2/release/2026-12-16.0/theme=buildings/type=building/*
 
 filter:
   bbox: aoi   # pushed down via Overture's bbox struct; only the AOI crosses the wire
@@ -29,3 +29,7 @@ notes: >
   First run of the 2026-10-21.0 release (run 2026-10-23): 1,989,859 rows
   (+4,222 vs 2026-08-19.0), 231,775,095 bytes. Same 26 columns, names,
   types and order as the previous file.
+  2026-12-23: pin moved from 2026-10-21.0 to 2026-12-16.0. Overture removed
+  2026-10-21.0 from S3, so the nightly ingest failed on 2026-12-22 and
+  2026-12-23 (DEGRADED). First run of 2026-12-16.0: 634,530 rows (+4,399
+  vs 2026-10-21.0 in the AOI).
