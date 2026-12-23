@@ -35,7 +35,7 @@ notes: >
   still says Alaska, but the layer is nationwide (OBJECTID 1 is in Alaska;
   state 44 returns rows).
   Probe (2026-12-23): 397,288 features for STATE_FIPS = '44'.
-  Keep every field as returned (35). Bronze stays raw.
+  Keep every field as returned (36). Bronze stays raw.
   PRIVACY: PROP_ADDR, PROP_CITY and PROP_ZIP are street addresses. They must
   never be exported to the web (not in configs/_web.yaml, not in any tiles or
   JSON).
@@ -54,3 +54,23 @@ notes: >
   type Multi Polygon, EPSG:4326; 199 requests of up to 2,000 rows (the last
   1,288), 2 s apart; 1,004 s (about 17 minutes) from start to finish. The
   temp pages in data/_tmp/ were removed after the bronze file was replaced.
+  Silver (2026-12-23): data/silver/silver_usa_structures.parquet, built with
+  the 02-write-optimal-geoparquet skill. No transform (bronze is already
+  EPSG:4326, coordinates checked in degrees). Polygon layer, so geometry is
+  repaired with ST_Multi(ST_CollectionExtract(ST_MakeValid(geometry), 3)):
+  2 invalid polygons in bronze fixed, all 397,288 rows are MULTIPOLYGON
+  (396,839 were POLYGON, 449 MULTIPOLYGON). No same-ID merge; silver has the
+  same 397,288 rows as bronze (OBJECTID is unique). geometry_bbox renamed to
+  bbox; values kept as ogr2ogr's float32, not rebuilt. Checked first: 0 of
+  397,288 rows have a float32 bbox that falls short of the repaired
+  geometry's extent, so it is rounded outward and safe as a prefilter.
+  bronze keeps geometry_bbox. All 36 service fields kept, including the
+  address fields (PROP_ADDR, PROP_CITY, PROP_ZIP): they must still never be
+  exported to the web. Hilbert sort over the AOI, zstd, 100,000-row row
+  groups (4 row groups). Result: 68 MB vs 72 MB bronze (71,095,171 vs
+  75,550,506 bytes); the centred 0.1 x 0.1 degree window returns 8,034
+  buildings from both files, in about 0.034 s from silver vs 0.073 s from
+  bronze.
+  Rebuild silver by hand (this layer is not in optimize.sh, so the nightly
+  never rebuilds it; run it after a new bronze ingest):
+  scripts/02_optimize_silver.sh --force usa_structures
