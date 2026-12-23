@@ -1,0 +1,30 @@
+# Contract for one table. Every line here is a promise the gate tests
+# nightly. If a promise stops being true on purpose, change it HERE.
+
+table: silver_census_cb_counties
+description: The AOI county polygons from the Census cartographic boundary file (GENZ2025, 1:500,000, shoreline-clipped and generalized, for display) in EPSG:4326 as valid, non-null multipolygons, with a bbox for fast windowed queries.
+
+schema:                 # from DESCRIBE; only what downstream depends on
+  required_columns:
+    - {name: geometry, type: GEOMETRY}
+    - {name: bbox, type: STRUCT}
+    - {name: GEOID, type: VARCHAR}
+    - {name: NAME, type: VARCHAR}
+
+geometry:
+  crs: EPSG:4326        # the silver standard from week 2
+  validity: required    # invalid polygons give wrong answers, not errors
+  nulls: reject         # or: quarantine
+
+extent:
+  bbox: aoi             # from configs/_aoi.yaml — never typed coordinates
+  tolerance_deg: 0.05   # a little slack for edge geometries
+
+freshness:
+  max_age_hours: 17520  # 730 days; not in the nightly run, so the file changes only when rebuilt by hand (scripts/01_ingest_bronze.sh census_cb_counties, then scripts/02_optimize_silver.sh --force census_cb_counties); Census publishes a new vintage each year, so two years only catches a layer that was never refreshed
+
+volume:
+  min_rows: 5           # exact; one row per county_fips entry in _aoi.yaml
+
+on_violation: quarantine   # quarantine | halt — both stop the run;
+                           # quarantine also saves offending rows to data/quarantine/
