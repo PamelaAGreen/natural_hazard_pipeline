@@ -279,11 +279,28 @@
       paint: { 'fill-color': ch.noneColor, 'fill-opacity': ch.fillOpacity },
     }, before);
     map.addLayer({
+      id: 'huc12-casing', type: 'line', source: ch.source, 'source-layer': C.sources[ch.source].layer,
+      layout: { 'line-join': 'round' },
+      paint: { 'line-color': ch.outline.casing.color, 'line-width': ch.outline.casing.width, 'line-opacity': ch.outline.casing.opacity },
+    }, before);
+    map.addLayer({
       id: 'huc12-outline', type: 'line', source: ch.source, 'source-layer': C.sources[ch.source].layer,
-      paint: { 'line-color': ch.outline.color, 'line-width': ch.outline.width, 'line-opacity': ch.outline.opacity },
+      layout: { 'line-join': 'round' },
+      paint: { 'line-color': ch.outline.line.color, 'line-width': ch.outline.line.width, 'line-opacity': ch.outline.line.opacity },
     }, before);
 
     C.overlays.filter((o) => !o.aboveGap).forEach((o) => addOverlay(o, before));
+    // The area-of-interest outline: above the subbasins and the flood zones, below the labels
+    const aoi = C.aoiOutline;
+    map.addLayer({
+      id: 'aoi-outline', type: 'line', source: aoi.source, 'source-layer': C.sources[aoi.source].layer,
+      layout: { 'line-join': 'round' },
+      paint: {
+        'line-color': aoi.color,
+        'line-opacity': aoi.opacity,
+        'line-width': ['interpolate', ['linear'], ['zoom']].concat(aoi.width.flat()),
+      },
+    }, before);
     map.addLayer({
       id: 'huc12-gap', type: 'line', source: ch.source, 'source-layer': C.sources[ch.source].layer,
       filter: gapFilter(bandById(state.band)),
@@ -737,7 +754,7 @@
     row.className = 'legend-row';
     const sym = document.createElement('span');
     sym.className = 'sym ' + (kind === 'swatch' ? '' : kind);
-    if (kind === 'dash') sym.style.borderTopColor = color;
+    if (kind === 'dash' || kind === 'line') sym.style.borderTopColor = color;
     else sym.style.background = color;
     const label = document.createElement('span');
     label.textContent = text;
@@ -784,6 +801,11 @@
     choro.appendChild(legendNote(scale.legend));
     if (metric.note) choro.appendChild(legendNote(metric.note));
     box.appendChild(choro);
+
+    const aoiBlock = document.createElement('div');
+    aoiBlock.className = 'legend-block';
+    aoiBlock.appendChild(legendRow('line', C.aoiOutline.color, C.aoiOutline.legend));
+    box.appendChild(aoiBlock);
 
     const gap = legendBlock(C.gaugeGap.label + (nGap === null ? '' : ' (' + nGap + ' subbasin' + (nGap === 1 ? '' : 's') + ')'));
     gap.appendChild(legendRow('dash', C.gaugeGap.color, C.gaugeGap.description));

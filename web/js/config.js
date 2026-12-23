@@ -46,6 +46,7 @@ const CONFIG = {
     gauges:      { url: 'data/gauges.pmtiles',      layer: 'gauges' },
     structures:  { url: 'data/structures.pmtiles',  layer: 'structures' },
     buildings:   { url: 'data/buildings.pmtiles',   layer: 'buildings' },
+    aoi_outline: { url: 'data/aoi_outline.pmtiles', layer: 'aoi_outline' },
   },
 
   // Flood bands. A subbasin value is the sum of the column "<part>_<metric suffix>"
@@ -93,8 +94,23 @@ const CONFIG = {
     noneColor: '#eceff1',       // subbasins with nothing in the band
     noneLabel: 'None in this band',
     fillOpacity: 0.8,
-    outline: { color: '#6b6b8a', width: 0.6, opacity: 0.7 },
+    // Subbasin outlines: a white casing under a thin dark grey line, so they
+    // show on light and on dark fills (widths in px)
+    outline: {
+      casing: { color: '#ffffff', width: 2,   opacity: 0.9 },
+      line:   { color: '#4a4f57', width: 0.7, opacity: 1 },
+    },
     statsZoom: 7,               // tiles read once at this zoom to get every subbasin's values
+  },
+
+  // Outline of the area of interest: a dark line above the subbasins and the
+  // flood zones, below the basemap labels. Always on. width: [zoom, px] stops.
+  aoiOutline: {
+    source: 'aoi_outline',
+    color: '#111111',
+    width: [[6, 2.5], [14, 3.5]],
+    opacity: 1,
+    legend: 'Area of interest (Rhode Island)',
   },
 
   // Bold dashed outline: structures in the chosen band and no stream gauge.
@@ -443,7 +459,7 @@ const CONFIG = {
       label: 'Gauges',
       source: 'gauges',
       defaultOn: true,
-      belowLabels: false,
+      belowLabels: true,       // under the basemap's place names, so town names stay readable
       aboveGap: true,
       layers: [{
         id: 'gauges-symbol',
@@ -452,7 +468,9 @@ const CONFIG = {
         layout: {
           // site_type_code: ST and ST-TS are stream gauges, OC-CO is coastal
           'icon-image': ['match', ['get', 'site_type_code'], 'OC-CO', 'gauge-coastal', 'gauge-stream'],
-          'icon-size': ['interpolate', ['linear'], ['zoom'], 7, 0.5, 12, 0.75],
+          // Radius grows with zoom: about 3 px at zoom 8 up to 7 px at zoom 13 (the
+          // icon's circle is 8 px in radius at icon-size 1)
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.375, 13, 0.875],
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
         },

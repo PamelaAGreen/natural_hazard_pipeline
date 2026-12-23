@@ -147,10 +147,21 @@ layers:
     layer: buildings
     card: Building outlines
 
+  - name: aoi_outline
+    source: lake.aoi_outline
+    filter: none
+    columns:
+      - name
+    output:
+      format: pmtiles
+      path: web/data/aoi_outline.pmtiles
+    layer: aoi_outline
+    card: AOI outline
+
 notes: >
   Row counts at design time: huc12 76, huc12_occupancy 387, flood_zones 7,187,
   gauges 506 (475 ST, 4 ST-TS, 27 OC-CO), structures 360,531, buildings
-  397,288.
+  397,288, aoi_outline 1.
   The dollar columns are USACE modeled estimates (val_struct, val_cont), not
   assessed or market values; rounding to whole dollars only shortens the text.
   Every column name was checked against DESCRIBE of the lake table.

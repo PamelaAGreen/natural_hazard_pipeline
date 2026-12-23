@@ -163,6 +163,11 @@ select {
   border: 0;
   border-top: 4px dashed;
 }
+.legend-row .sym.line {
+  height: 0;
+  border: 0;
+  border-top: 3px solid;
+}
 /* Popup (built in app.js from the text in config.js) */
 .popup { font-size: 0.85rem; line-height: 1.35; color: var(--ink); }
 .popup-title { margin: 0 1rem 0.35rem 0; font-weight: 600; }
