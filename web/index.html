@@ -19,13 +19,44 @@
       <h1>Flood exposure by subbasin</h1>
       <p class="subtitle">Worked example: Rhode Island</p>
     </div>
-    <button id="about-btn" class="btn" type="button" aria-haspopup="dialog">About</button>
+    <button id="about-btn" class="btn" type="button" aria-haspopup="dialog"></button>
   </header>
 
   <main class="app-main">
     <div id="map" aria-label="Map of flood exposure by subbasin"></div>
 
     <aside class="panel" aria-label="Map controls and legend">
+      <!-- Subbasin details: all text is set from js/config.js. A column section on a
+           wide screen, a bottom sheet on a phone (see css/style.css). -->
+      <section id="subbasin" class="subbasin" data-state="empty" aria-labelledby="subbasin-title">
+        <p id="subbasin-empty" class="hint"></p>
+        <div id="subbasin-detail" hidden>
+          <div class="sb-head">
+            <div>
+              <h2 id="subbasin-title" class="sb-title" tabindex="-1"></h2>
+              <p id="subbasin-code" class="sb-code"></p>
+            </div>
+            <button id="subbasin-close" class="sb-close" type="button"></button>
+          </div>
+          <dl id="subbasin-facts" class="sb-facts"></dl>
+          <p id="subbasin-gap" class="sb-gap" hidden></p>
+          <h3 id="subbasin-bands-heading" class="sb-h3"></h3>
+          <div class="sb-scroll"><table id="subbasin-bands" class="sb-table"></table></div>
+          <p id="subbasin-bands-hint" class="sb-note"></p>
+          <h3 id="subbasin-occ-heading" class="sb-h3"></h3>
+          <div id="subbasin-occ"></div>
+        </div>
+      </section>
+
+      <!-- Ranked list of subbasins: a second way to pick one, usable by keyboard -->
+      <details id="ranking" class="ranking" open>
+        <summary id="ranking-summary"></summary>
+        <p id="ranking-intro" class="hint"></p>
+        <p id="ranking-count" class="hint"></p>
+        <ol id="ranking-list" class="rk-list"></ol>
+        <p id="ranking-announce" class="sr-only" role="status"></p>
+      </details>
+
       <details id="panel-details" open>
         <summary>Controls and legend</summary>
 
@@ -54,6 +85,14 @@
       </details>
     </aside>
   </main>
+
+  <dialog id="about" class="about" aria-labelledby="about-title">
+    <div class="about-head">
+      <h2 id="about-title"></h2>
+      <button id="about-close" class="sb-close" type="button"></button>
+    </div>
+    <div id="about-body"></div>
+  </dialog>
 
   <script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"
           integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF"

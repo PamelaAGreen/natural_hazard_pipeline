@@ -290,6 +290,12 @@
       layout: { 'line-join': 'round' },
       paint: { 'line-color': C.gaugeGap.color, 'line-width': C.gaugeGap.width, 'line-dasharray': C.gaugeGap.dash },
     }, before);
+    map.addLayer({
+      id: 'huc12-selected', type: 'line', source: ch.source, 'source-layer': C.sources[ch.source].layer,
+      filter: ['==', ['get', 'huc12'], ''],
+      layout: { 'line-join': 'round' },
+      paint: { 'line-color': P.selection.color, 'line-width': P.selection.width, 'line-opacity': P.selection.opacity },
+    }, before);
     C.overlays.filter((o) => o.aboveGap).forEach((o) => addOverlay(o, before));
   }
 
@@ -297,41 +303,68 @@
   // Click a feature of an overlay that has a popup: the text comes from the
   // builder named in config.js. Built with text nodes, never HTML strings.
   function addPopups() {
-    for (const overlay of C.overlays) {
-      if (!overlay.popup) continue;
-      const builder = C[overlay.popup];
-      const clickable = overlay.layers.filter((l) => l.type === 'fill' || l.type === 'circle').map((l) => l.id);
-      for (const id of clickable) {
-        map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer'; });
-        map.on('mouseleave', id, () => { map.getCanvas().style.cursor = ''; });
-        map.on('click', id, (e) => {
-          if (!e.features || !e.features.length) return;
-          const { title, lines } = builder.rows(e.features[0].properties, FORMATS_FULL);
-          const box = document.createElement('div');
-          box.className = 'popup';
-          const h = document.createElement('p');
-          h.className = 'popup-title';
-          h.textContent = title;
-          box.appendChild(h);
-          const dl = document.createElement('dl');
-          for (const [label, value] of lines) {
-            const row = document.createElement('div');
-            if (label) {
-              const dt = document.createElement('dt');
-              dt.textContent = label;
-              row.appendChild(dt);
-            }
-            const dd = document.createElement('dd');
+    // Topmost overlay first: the ones drawn above the gap outline, then the rest
+    const ordered = C.overlays.filter((o) => o.popup)
+      .sort((a, b) => Number(!!b.aboveGap) - Number(!!a.aboveGap));
+    const clickable = (o) => o.layers
+      .filter((l) => ['fill', 'circle', 'symbol'].includes(l.type)).map((l) => l.id);
+    const ctx = { subbasinName: (code) => (subbasins.get(code) || {}).name };
+
+    // A small box around the click, so a tap can hit a gauge icon or a point
+    const hit = (point, o) => {
+      const big = o.layers.some((l) => l.type !== 'fill');
+      const r = big ? 8 : 0;
+      return map.queryRenderedFeatures(
+        r ? [[point.x - r, point.y - r], [point.x + r, point.y + r]] : point,
+        { layers: clickable(o).filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none') });
+    };
+
+    map.on('mousemove', (e) => {
+      const over = ordered.some((o) => hit(e.point, o).length) || map.queryRenderedFeatures(e.point, { layers: ['huc12-fill'] }).length;
+      map.getCanvas().style.cursor = over ? 'pointer' : '';
+    });
+    map.on('click', (e) => {
+      for (const overlay of ordered) {
+        const features = hit(e.point, overlay);
+        if (!features.length) continue;
+        const builder = C[overlay.popup];
+        const { title, lines } = builder.rows(features[0].properties, FORMATS_FULL, ctx);
+        const box = document.createElement('div');
+        box.className = 'popup';
+        const h = document.createElement('p');
+        h.className = 'popup-title';
+        h.textContent = title;
+        box.appendChild(h);
+        const dl = document.createElement('dl');
+        for (const [label, value] of lines) {
+          const row = document.createElement('div');
+          if (label) {
+            const dt = document.createElement('dt');
+            dt.textContent = label;
+            row.appendChild(dt);
+          }
+          const dd = document.createElement('dd');
+          if (value && typeof value === 'object') {
+            const a = document.createElement('a');
+            a.href = value.href;
+            a.textContent = value.text;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            dd.appendChild(a);
+          } else {
             dd.textContent = value;
             if (!label) dd.className = 'popup-lead';
-            row.appendChild(dd);
-            dl.appendChild(row);
           }
-          box.appendChild(dl);
-          new maplibregl.Popup({ maxWidth: '300px' }).setLngLat(e.lngLat).setDOMContent(box).addTo(map);
-        });
+          row.appendChild(dd);
+          dl.appendChild(row);
+        }
+        box.appendChild(dl);
+        const where = features[0].geometry && features[0].geometry.type === 'Point'
+          ? features[0].geometry.coordinates : e.lngLat;
+        new maplibregl.Popup({ maxWidth: '300px' }).setLngLat(where).setDOMContent(box).addTo(map);
+        return;   // the topmost overlay wins; the subbasin panel stays as it is
       }
-    }
+    });
   }
 
   function buildControls() {
@@ -381,8 +414,320 @@
       toggles.appendChild(label);
     }
 
-    $('about-btn').addEventListener('click', () => {
-      document.dispatchEvent(new CustomEvent('about:open'));   // the panel itself comes in part 2
+    buildAbout();
+  }
+
+  // ------------------------------------------------------------------- about
+  function buildAbout() {
+    const A = C.about;
+    const dialog = $('about');
+    $('about-btn').textContent = A.button;
+    $('about-title').textContent = A.title;
+    $('about-close').textContent = A.closeText;
+    $('about-close').setAttribute('aria-label', A.closeLabel);
+    const body = $('about-body');
+    for (const s of A.sections) {
+      const h = document.createElement('h3');
+      h.textContent = s.heading;
+      body.appendChild(h);
+      for (const text of s.paragraphs) {
+        const p = document.createElement('p');
+        p.textContent = text;
+        body.appendChild(p);
+      }
+      if (s.links) {
+        const ul = document.createElement('ul');
+        for (const link of s.links) {
+          const li = document.createElement('li');
+          const a = document.createElement('a');
+          a.href = link.url;
+          a.textContent = link.label;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          li.appendChild(a);
+          ul.appendChild(li);
+        }
+        body.appendChild(ul);
+      }
+    }
+    $('about-btn').addEventListener('click', () => dialog.showModal());
+    $('about-close').addEventListener('click', () => dialog.close());
+    // A click on the dimmed backdrop closes it too
+    dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+  }
+
+  // ---------------------------------------------------------- subbasin panel
+  // Click a subbasin: its name, facts, the table of the four bands and the
+  // vulnerable occupancies in the chosen band. All text is in config.js
+  // (subbasinPanel); DOM nodes are built with textContent, never HTML strings.
+  const P = C.subbasinPanel;
+  let selected = null;           // huc12 code of the selected subbasin
+  let occupancy = null;          // Map: huc12 code -> rows of huc12_occupancy.json (null until loaded)
+  let occupancyFailed = false;
+  const isPhone = () => window.matchMedia(P.phoneMedia).matches;
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function factValue(fact, raw) {
+    const n = Number(raw) || 0;
+    if (!fact.units) return FORMATS.int(n);
+    const digits = fact.digits === undefined ? 0 : fact.digits;
+    const parts = fact.units.map((u) => (n * u.factor).toLocaleString('en-US',
+      { minimumFractionDigits: digits, maximumFractionDigits: digits }) + ' ' + u.suffix);
+    return parts[0] + (parts.length > 1 ? ' (' + parts.slice(1).join(', ') + ')' : '');
+  }
+
+  function renderBandTable(props, band) {
+    const T = P.bands;
+    const table = $('subbasin-bands');
+    table.replaceChildren();
+    table.appendChild(el('caption', 'sr-only', T.caption));
+    const head = el('tr');
+    head.appendChild(Object.assign(el('th', null, T.bandColumn), { scope: 'col' }));
+    for (const col of T.columns) {
+      head.appendChild(Object.assign(el('th', 'num', col.label), { scope: 'col' }));
+    }
+    table.appendChild(el('thead')).appendChild(head);
+    const body = el('tbody');
+    for (const b of C.bands) {
+      const row = el('tr', b.id === band.id ? 'is-selected' : '');
+      const th = Object.assign(el('th', null), { scope: 'row' });
+      const pick = el('button', 'sb-band', b.shortLabel || b.label);
+      pick.type = 'button';
+      pick.dataset.band = b.id;
+      pick.setAttribute('aria-pressed', String(b.id === band.id));
+      pick.addEventListener('click', () => {
+        state.band = b.id;
+        update();
+        document.querySelector('#subbasin-bands button[data-band="' + b.id + '"]').focus();
+      });
+      th.appendChild(pick);
+      if (b.id === band.id) row.setAttribute('aria-current', 'true');
+      row.appendChild(th);
+      for (const col of T.columns) {
+        const metric = metricById(col.metric);
+        row.appendChild(el('td', 'num', FORMATS[metric.format](bandValue(props, b, metric.suffix))));
+      }
+      body.appendChild(row);
+    }
+    table.appendChild(body);
+    $('subbasin-bands-hint').textContent = T.rowHint;
+  }
+
+  // Totals per occupancy group for one subbasin and the parts of one band
+  function occupancyTotals(code, band) {
+    const O = P.occupancy, F = O.fields;
+    const wanted = band.parts.map((part) => O.bandValues[part]);
+    const rows = (occupancy.get(code) || []).filter((r) => wanted.includes(r[F.band]));
+    return O.groups.map((g) => {
+      const mine = rows.filter((r) => r[F.group] === g.id);
+      const sum = (key) => mine.reduce((s, r) => s + (Number(r[F[key]]) || 0), 0);
+      return { label: g.label, structures: sum('structures'),
+        nightUnder: sum('nightUnder'), nightOver: sum('nightOver'),
+        dayUnder: sum('dayUnder'), dayOver: sum('dayOver') };
+    });
+  }
+
+  function renderOccupancy(code, band) {
+    const O = P.occupancy;
+    const box = $('subbasin-occ');
+    box.replaceChildren();
+    $('subbasin-occ-heading').textContent = O.heading.replace('{band}', band.shortLabel || band.label);
+    if (occupancyFailed) { box.appendChild(el('p', 'sb-note', O.loadError)); return; }
+    if (!occupancy) { box.appendChild(el('p', 'sb-note', O.loading)); return; }
+    const totals = occupancyTotals(code, band);
+    if (!totals.some((t) => t.structures > 0)) { box.appendChild(el('p', 'sb-note', O.noneText)); return; }
+
+    const table = el('table', 'sb-table');
+    table.appendChild(el('caption', 'sr-only', O.caption));
+    const head = el('tr');
+    for (const [text, cls] of [[O.typeColumn, null], [O.structuresColumn, 'num'], [O.nightColumn, 'num'], [O.dayColumn, 'num']]) {
+      head.appendChild(Object.assign(el('th', cls, text), { scope: 'col' }));
+    }
+    table.appendChild(el('thead')).appendChild(head);
+    const body = el('tbody');
+    const pair = (a, b, has) => (has ? FORMATS.int(a) + ' / ' + FORMATS.int(b) : O.noneCell);
+    for (const t of totals) {
+      const has = t.structures > 0;
+      const row = el('tr');
+      row.appendChild(Object.assign(el('th', null, t.label), { scope: 'row' }));
+      row.appendChild(el('td', 'num', FORMATS.int(t.structures)));
+      row.appendChild(el('td', 'num', pair(t.nightUnder, t.nightOver, has)));
+      row.appendChild(el('td', 'num', pair(t.dayUnder, t.dayOver, has)));
+      body.appendChild(row);
+    }
+    table.appendChild(body);
+    const scroll = el('div', 'sb-scroll');
+    scroll.appendChild(table);
+    box.append(scroll, el('p', 'sb-note', O.ageKey));
+  }
+
+  function renderSubbasin() {
+    markRanking();
+    const section = $('subbasin');
+    const props = selected && subbasins.get(selected);
+    $('subbasin-empty').textContent = P.emptyHint;
+    $('subbasin-close').textContent = P.closeText;
+    $('subbasin-close').setAttribute('aria-label', P.closeLabel);
+    if (!props) {
+      section.dataset.state = 'empty';
+      $('subbasin-empty').hidden = false;
+      $('subbasin-detail').hidden = true;
+      return;
+    }
+    const band = bandById(state.band);
+    section.dataset.state = 'open';
+    $('subbasin-empty').hidden = true;
+    $('subbasin-detail').hidden = false;
+
+    $('subbasin-title').textContent = props.name || props.huc12;
+    $('subbasin-code').textContent = P.codeLabel + ' ' + props.huc12;
+
+    const facts = $('subbasin-facts');
+    facts.replaceChildren();
+    for (const fact of P.facts) {
+      if (props[fact.column] === undefined || props[fact.column] === null) continue;
+      const row = el('div');
+      row.append(el('dt', null, fact.label), el('dd', null, factValue(fact, props[fact.column])));
+      facts.appendChild(row);
+    }
+
+    const g = C.gaugeGap;
+    const gap = $('subbasin-gap');
+    const hasGap = bandValue(props, band, g.countColumn) > 0 && (Number(props[g.gaugeColumn]) || 0) === 0;
+    gap.hidden = !hasGap;
+    gap.textContent = hasGap ? P.gapMark.replace('{band}', band.shortLabel || band.label) : '';
+    gap.style.setProperty('--gap-color', g.color);
+
+    $('subbasin-bands-heading').textContent = P.bands.heading;
+    renderBandTable(props, band);
+    renderOccupancy(props.huc12, band);
+  }
+
+  // fromList: chosen in the ranked list, so keep the keyboard focus there and
+  // bring the whole subbasin into view
+  function selectSubbasin(code, lngLat, fromList) {
+    if (!subbasins.has(code)) return;
+    selected = code;
+    map.setFilter('huc12-selected', ['==', ['get', 'huc12'], code]);
+    renderSubbasin();
+    if (!fromList) $('subbasin-title').focus();
+    // On a phone the sheet covers the lower part of the map: pad by the part that overlaps
+    const overlap = isPhone()
+      ? Math.max(0, $('map').getBoundingClientRect().bottom - $('subbasin').getBoundingClientRect().top) : 0;
+    const pad = { bottom: overlap };
+    if (fromList) {
+      const b = subbasinBounds(code);
+      if (b) map.fitBounds(b, { padding: { top: 40, left: 40, right: 40, bottom: 40 + overlap }, duration: 400, maxZoom: 11 });
+    } else if (lngLat && isPhone()) {
+      // On a phone the sheet covers the bottom of the map: keep the clicked spot in view
+      map.easeTo({ center: lngLat, padding: pad, duration: 300 });
+    }
+  }
+
+  // Bounds of a subbasin from the huc12 tiles already loaded (zoom 7 covers the area)
+  function subbasinBounds(code) {
+    const ch = C.choropleth;
+    const feats = map.querySourceFeatures(ch.source, {
+      sourceLayer: C.sources[ch.source].layer, filter: ['==', ['get', 'huc12'], code] });
+    let b = null;
+    const walk = (c) => {
+      if (typeof c[0] === 'number') {
+        b = b || [c[0], c[1], c[0], c[1]];
+        b = [Math.min(b[0], c[0]), Math.min(b[1], c[1]), Math.max(b[2], c[0]), Math.max(b[3], c[1])];
+      } else c.forEach(walk);
+    };
+    feats.forEach((f) => walk(f.geometry.coordinates));
+    return b && [[b[0], b[1]], [b[2], b[3]]];
+  }
+
+  // ------------------------------------------------------------ ranked list
+  function renderRanking() {
+    const R = C.ranking;
+    const band = bandById(state.band);
+    const metric = metricById(state.metric);
+    const fill = (s) => s.replace('{metric}', metric.label.toLowerCase()).replace('{band}', band.shortLabel || band.label);
+    $('ranking-summary').textContent = R.heading;
+    $('ranking-intro').textContent = fill(R.intro);
+
+    const g = C.gaugeGap;
+    const rows = Array.from(subbasins.values())
+      .map((p) => ({ p, v: bandValue(p, band, metric.suffix) }))
+      .filter((r) => r.v > 0)
+      .sort((a, b) => b.v - a.v || String(a.p.name).localeCompare(String(b.p.name)));
+    $('ranking-count').textContent = rows.length ? R.count.replace('{n}', rows.length) : R.empty;
+
+    const list = $('ranking-list');
+    list.setAttribute('aria-label', fill(R.listLabel));
+    list.hidden = !rows.length;
+    list.replaceChildren();
+    rows.forEach((r, i) => {
+      const li = document.createElement('li');
+      const btn = el('button', 'rk-item');
+      btn.type = 'button';
+      btn.dataset.huc12 = r.p.huc12;
+      btn.append(el('span', 'rk-rank', String(i + 1) + '.'), el('span', 'rk-name', r.p.name || r.p.huc12),
+                 el('span', 'rk-value', FORMATS[metric.format](r.v)));
+      const gap = bandValue(r.p, band, g.countColumn) > 0 && (Number(r.p[g.gaugeColumn]) || 0) === 0;
+      if (gap) btn.appendChild(el('span', 'rk-tag', R.gapTag));
+      btn.addEventListener('click', () => {
+        selectSubbasin(r.p.huc12, null, true);
+        $('ranking-announce').textContent = R.announce.replace('{name}', r.p.name || r.p.huc12);
+      });
+      li.appendChild(btn);
+      list.appendChild(li);
+    });
+    markRanking();
+  }
+
+  function markRanking() {
+    document.querySelectorAll('#ranking-list .rk-item').forEach((b) => {
+      if (b.dataset.huc12 === selected) b.setAttribute('aria-current', 'true');
+      else b.removeAttribute('aria-current');
+    });
+  }
+
+  function clearSubbasin() {
+    if (!selected) return;
+    selected = null;
+    map.setFilter('huc12-selected', ['==', ['get', 'huc12'], '']);
+    renderSubbasin();
+    map.easeTo({ padding: { bottom: 0 }, duration: 300 });
+  }
+
+  async function loadOccupancy() {
+    const O = P.occupancy;
+    const response = await fetch(O.url);
+    if (!response.ok) throw new Error(O.url + ': HTTP ' + response.status);
+    const byHuc = new Map();
+    for (const row of await response.json()) {
+      const key = row[O.fields.huc12];
+      if (!byHuc.has(key)) byHuc.set(key, []);
+      byHuc.get(key).push(row);
+    }
+    occupancy = byHuc;
+  }
+
+  function addSubbasinClick() {
+    // A click on a feature of an overlay with a popup (a building) opens that
+    // popup and leaves the panel alone
+    const popupLayers = C.overlays.filter((o) => o.popup)
+      .flatMap((o) => o.layers.filter((l) => ['fill', 'circle', 'symbol'].includes(l.type)).map((l) => l.id));
+    map.on('click', 'huc12-fill', (e) => {
+      const box = [[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]];
+      const shown = popupLayers.filter((id) => map.getLayoutProperty(id, 'visibility') !== 'none');
+      if (shown.length && map.queryRenderedFeatures(box, { layers: shown }).length) return;
+      if (!e.features || !e.features.length) return;
+      selectSubbasin(e.features[0].properties.huc12, e.lngLat);
+    });
+    $('subbasin-close').addEventListener('click', clearSubbasin);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !$('about').open) clearSubbasin();
     });
   }
 
@@ -482,6 +827,8 @@
     });
     $('metric-select').value = state.metric;
     renderLegend();
+    renderRanking();
+    renderSubbasin();
   }
 
   // ------------------------------------------------------------------- start
@@ -520,19 +867,31 @@
 
     map.on('error', (e) => showError('Map error: ' + ((e.error && e.error.message) || 'unknown'), e.error));
 
+    // The occupancy table of the subbasin panel; a failure is shown, and the map goes on
+    loadOccupancy().then(renderSubbasin).catch((err) => {
+      occupancyFailed = true;
+      showError(P.occupancy.loadError + ' ' + err.message, err);
+      renderSubbasin();
+    });
+
     const subbasinsReady = loadSubbasins(files[C.choropleth.source], C.sources[C.choropleth.source].layer);
     await new Promise((resolve) => map.on('load', resolve));
     subbasins = await subbasinsReady;
 
     addMapLayers(urls);
     addPopups();
+    addSubbasinClick();
+    if (isPhone() && !C.ranking.openOnPhone) $('ranking').open = false;
     update();
 
-    // Handles for part 2 (the About panel) and for testing
+    // Handles for testing
     window.floodMap = {
       map, state,
       setBand: (id) => { state.band = id; update(); },
       setMetric: (id) => { state.metric = id; update(); },
+      selectSubbasin: (code) => selectSubbasin(code),
+      clearSubbasin,
+      selected: () => selected,
       current: () => current,
       subbasinCount: () => subbasins.size,
     };
