@@ -381,7 +381,7 @@ const CONFIG = {
       ] },
       { heading: 'Data and vintages', paragraphs: [
         'Structures, value and population: USACE National Structure Inventory (NSI), 2026 release. Value is a modeled depreciated replacement cost without land, not an assessed or market value. Population is a modeled estimate for 2 AM (night) and 2 PM (day), split into under 65 and aged 65 and over.',
-        'Building outlines: USA Structures (FEMA and Oak Ridge National Laboratory). About 79 percent are mapped from 2025 imagery, and the rest from older imagery, mostly 2011 and 2019, so newer buildings may be missing. Each NSI point is linked to the outline that contains it or, failing that, the nearest one within 20 metres.',
+        'Building outlines: USA Structures (FEMA and Oak Ridge National Laboratory). About 79 percent are mapped from 2025 imagery, and the rest from older imagery, mostly 2011 and 2019, so newer buildings may be missing. Outlines are approximate and can be offset by a few metres from the imagery. Each NSI point is linked to the outline that contains it or, failing that, the nearest one within 20 metres.',
         'Flood zones: FEMA National Flood Hazard Layer, as published when the data was last pulled.',
         'Gauges: USGS monitoring locations (stream and coastal). Subbasins: USGS Watershed Boundary Dataset, HUC12. Both as served by USGS when last pulled.',
         'Imagery (under Basemap): USGS Imagery Only from The National Map, built from USDA and USGS orthoimagery. Image dates and detail vary by place. It is shown up to zoom 16, the most detail the service has; beyond that it fades out and the street map shows instead.',

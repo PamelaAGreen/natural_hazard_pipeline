@@ -188,6 +188,13 @@ for drawing the edge of the area, not for measuring.
   without a building, and whole tracts nearly empty. USA Structures (FEMA and
   ORNL) has 397,288 buildings for the state. It is added by hand, outside the
   nightly, with its own silver table, contract and lake registration.
+- **USA Structures only; no combining with Overture.** Neither source is
+  consistently better. USA Structures outlines are blocky and can be offset;
+  Overture splits some buildings into pieces and misses others. Combining them
+  would mix the two qualities and add complexity (which outline wins, how to
+  merge pieces, what to do with an outline in only one source), so the layer
+  uses one source and one rule. The comparison is under "Building outline
+  accuracy" below.
 - **The link is by location, not by ID.** An NSI point links to the nearest
   building within 20 m (ties go to the lowest `BUILD_ID`), measured in
   `measure_crs`. The NSI `usastrucid` matches a `BUILD_ID` for only 12.9% of
@@ -267,6 +274,20 @@ feature count at the maximum zoom equals lake rows (the flood zones with 2
 allowed sub-pixel misses, `44005C_126` and `44005C_331`), and every size is
 under the card's target.
 
+## Limits
+
+**Building outline accuracy.** I compared the two sources in the AOI counties
+(measured in EPSG:5070). Where both have a building, taking for each USA
+Structures building the Overture building it overlaps most (364,557 of
+397,288), the centroids are a median 2.8 m apart (90th percentile 6.0 m), the
+USA Structures outlines are a median 8% larger, and the median overlap
+(intersection over union) is 0.54 (10th to 90th percentile: 0.25 to 0.75). The
+flood band is set by the outline, so an offset outline can change a
+building's band. The 1 m test shows how much: shrinking each outline by 1 m
+still leaves 96.5% of 100-year (SFHA) buildings and 98.0% of 500-year
+buildings touching the zone. The outlines are approximate, and the map's About
+panel says they can be offset by a few metres from the imagery.
+
 ## Lessons
 
 - **Collapsed slivers look like a missing-data bug.** The flood-zone check
@@ -307,8 +328,8 @@ under the card's target.
 
 - **RIGIS imagery.** The state's own imagery could replace the USGS imagery
   past zoom 16; not done.
-- **Combining Overture and USA Structures outlines.** The layer uses USA
-  Structures alone.
+- **Combining Overture and USA Structures outlines.** Decided against it (see
+  Decisions); the layer uses USA Structures alone.
 - **Phantoms with a USA Structures building nearby.** 287 of the 1,268 in-AOI
   phantoms have a USA Structures building within 20 m. They stay phantoms,
   because `transform/10_structures_master.sql` still uses Overture.
