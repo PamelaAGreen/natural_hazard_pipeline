@@ -6,6 +6,7 @@
 #
 # Run by hand, not nightly (its silver is only rebuilt by hand):
 #   scripts/03_build_datalake.sh refresh silver_usace_nsi_structures
+#   scripts/03_build_datalake.sh refresh silver_usa_structures
 set -e
 cd "$(dirname "$0")"
 
