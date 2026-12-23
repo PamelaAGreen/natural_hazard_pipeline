@@ -361,6 +361,17 @@ day, 12.1% of the 90,699 there.
 - **Unrefined NSI can misclassify areas by priority.** Refining the locations
   and attributes reduces this (Pollack et al., 2025, preprint).
 
+**Checks on the NSI data.** The NSI night (2 AM) population for the AOI is
+1,136,234, within 3.5% of the 2020 Census count for Rhode Island (1,097,379).
+17.9% of it is aged 65 and over, ranging from 15.7% to 24.3% by county. The
+population is assigned to buildings from census-block totals, so one building's
+numbers are an average, not its real occupants. For single-family structures
+(`RES1`) the median structure value is $260,701, or $176 per sq ft. That is
+depreciated replacement cost without land, so it is well below sale prices. NSI
+square footage is a median 31% smaller than the USA Structures footprint times
+stories, so structure values are more likely low than high, consistent with
+Sanderson and Cox (2023).
+
 Sources:
 
 - [NSI frequently asked questions (USACE)](https://www.hec.usace.army.mil/confluence/nsi/technicalreferences/latest/frequently-asked-questions)
