@@ -17,6 +17,7 @@ Format: `box → stated why`, recorded verbatim.
 - Querying the lake → analytical.
 - Transactional → none: "Nobody edits records; the lake only changes by whole-table refreshes."
 - Serving → "none yet. There is no web map or API."
+- Update 2026-12-23 → Serving: a static web map on GitHub Pages now exists (step 10); see "Serving the map" below. There is still no API.
 
 ## Lake
 - Bronze (data/bronze/) → one bronze_<layer>.parquet per source in its native CRS, plus the land cover raster. "Landed raw by scripts/01_ingest_bronze.sh."
@@ -48,12 +49,24 @@ State: current (the structures × HUC12 join in transform 10)
 
 ## Delivery
 - Consumer → "Nothing consumes it yet, apart from me running ad hoc queries in the DuckDB UI." Intentions, not built: "the data foundation for future modelling and possibly a web map."
+- Update 2026-12-23 → Delivery: the public web map is built (step 10); see "Serving the map" below.
 
 ## The tier (where it deliberately stops)
 - "It stops at the lake: a nightly-updated, contract-checked set of tables that I'll use for a future model. That's all I need right now."
 - Update 2026-11-10 → Contracts: the gate covers the eight silver tables only. lake.structures_master and lake.huc12_summary have no contract; their only check is the grain check, run by hand.
 - Not built: "a database server (PostGIS), a serving layer (tiles or an API), gold tables, cloud hosting or failure alerts, because nothing needs them yet. My focus is the analysis, not data engineering."
 - Update 2026-11-10 → Not built: two gold tables now exist (lake.structures_master and lake.huc12_summary). The database server, the serving layer, cloud hosting and failure alerts are still not built.
+- Update 2026-12-23 → The tier: the serving layer is now built as a static web map (see "Serving the map" below). Five gold tables exist (`structures_master`, `huc12_summary`, `huc12_occupancy`, `buildings`, `aoi_outline`) and the gate covers ten silver tables. Cloud hosting is only the static map on GitHub Pages. The database server, an API and failure alerts are still not built.
+
+## Serving the map
+
+Date: 2026-12-23
+State: current (step 10, the static web map)
+
+- Static tiles on GitHub Pages → "No server to run or pay for: GitHub Pages hosts the files for free and the browser reads only the parts of each PMTiles file it needs. The data changes in batches, so pre-built tiles are enough, and anyone can open the map from one public link or publish their own copy the same way."
+- Exports by hand → "A new tile file changes the public map, so I check the export's report and approve it before it's committed and published. A bad night, like the Overture release removal, should never reach the live map automatically, and the sources change rarely anyway."
+- USA Structures for building outlines → "Overture was missing buildings in some Providence County tracts: in the worst, 72.2% of the NSI points had no Overture building within 20 m, which I found by checking the map on the ground. USA Structures, from FEMA and Oak Ridge National Laboratory, leaves 3,504 of 360,549 NSI points (1.0%) with no building within 20 m, so it covers 99% of them, and it is made for hazard work."
+- Where it is written down → the web layers, the decisions and the numbers are in [`10_web_map/README.md`](../10_web_map/README.md).
 
 ## Named risks (accepted)
 

@@ -6,6 +6,10 @@ gauges, then split the structures in each watershed and band by occupancy
 group. Benchmark the join in a second engine. Builds on the spatial-joins
 kit from [Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/).
 
+*Update 2026-12-23: the Overture release update in step 10 changed the in-AOI,
+non-phantom structure count from 360,531 to 360,549. The 360,531 figures below
+are as built in this step; see [`10_web_map/`](../10_web_map/).*
+
 ## The idea
 
 **A point-in-polygon join** puts each structure (a point) in the polygon that

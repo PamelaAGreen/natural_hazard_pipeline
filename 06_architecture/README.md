@@ -50,6 +50,9 @@ Produced by this step (elsewhere in the repo):
 - Since step 08 the gold zone holds two derived tables (`structures_master`,
   `huc12_summary`); see [`08_spatial_joins/`](../08_spatial_joins/). The
   bullets and verdict here record the session as it was.
+- Update 2026-12-23: step 10 added a static web map on GitHub Pages and
+  two more gold tables (`buildings`, `aoi_outline`), so serving is built and
+  gold holds five tables; see [`10_web_map/`](../10_web_map/).
 
 ## The defend verdict
 

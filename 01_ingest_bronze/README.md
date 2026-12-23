@@ -84,6 +84,11 @@ All on the Rhode Island AOI (state 44, five counties; the box in
 `configs/_aoi.yaml`). Rows are from the first Rhode Island build,
 2026-10-29. Layers 12, 13 and 14 are run by hand, not nightly.
 
+*Update 2026-12-23: the Overture pin moved to release 2026-12-16.0 (634,530
+rows) after 2026-10-21.0 was removed from S3, and configs 16 (USA Structures)
+and 17 (Census cartographic boundary counties) were added by hand; see
+[`10_web_map/`](../10_web_map/).*
+
 | # | Layer | Source | Tool | Native CRS | Rows | Approx. time |
 |---|---|---|---|---|---|---|
 | 01 | overture_buildings (release 2026-10-21.0) | Overture Maps (S3) | duckdb | 4326 | 630,131 | 1.5 min |

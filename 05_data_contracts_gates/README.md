@@ -36,6 +36,9 @@ bad, but the lake only ever receives data that kept its promises.
 Used by this step (elsewhere in the repo):
 
 - `contracts/`: one YAML contract per silver table (eight).
+  *Update 2026-12-23: ten contracts now; `silver_usa_structures` and
+  `silver_census_cb_counties` were added in step 10, and the Overture row
+  floor below is from the first build (see [`10_web_map/`](../10_web_map/)).*
 - `checks.sh` (repo root): the gate. Read-only, except for quarantine
   copies in `data/quarantine/`.
 - `run_nightly.sh` and `nightly_flow.py` (repo root): both run

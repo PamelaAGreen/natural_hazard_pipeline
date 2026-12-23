@@ -10,6 +10,8 @@ flowchart LR
     S7["USACE National Structure Inventory (API, run by hand)"]
     S8["USGS WBD HUC12 (ArcGIS REST service, run by hand)"]
     S9["MRLC Annual NLCD land cover (raster, run by hand)"]
+    S10["USA Structures building outlines, FEMA and Oak Ridge National Laboratory (ArcGIS REST service, run by hand)"]
+    S11["Census cartographic boundary counties (ZIP, run by hand)"]
   end
 
   subgraph INGEST["Ingest (downloads only)"]
@@ -20,8 +22,8 @@ flowchart LR
     direction LR
     BRONZE["Bronze: data/bronze/ - bronze_layer.parquet in native CRS, plus land cover raster"]
     SILVER["Silver: data/silver/ - silver_layer.parquet, EPSG:4326, repaired, Hilbert sorted, bbox column"]
-    CATALOG["DuckLake catalog: data/catalog/groundwork.ducklake, data in data/lake/ - eight lake.silver_* tables"]
-    GOLD["Gold: lake.structures_master, lake.huc12_summary, lake.huc12_occupancy"]
+    CATALOG["DuckLake catalog: data/catalog/groundwork.ducklake, data in data/lake/ - ten lake.silver_* tables"]
+    GOLD["Gold: lake.structures_master, lake.huc12_summary, lake.huc12_occupancy, lake.buildings, lake.aoi_outline"]
     BRONZE -->|"Optimize: scripts/02_optimize_silver.sh - DuckDB"| SILVER
     CATALOG -->|"Transform: transform.sh - DuckDB SQL"| GOLD
   end
@@ -29,20 +31,23 @@ flowchart LR
   GATE["Contract gate - DuckDB, checks.sh as a Prefect task (checks silver before each lake refresh)"]
 
   subgraph SERVING["Serving"]
-    SV["none yet (no web map or API)"]
+    EXPORT["Web export, run by hand: scripts/10_export_web.sh - tippecanoe, PMTiles and JSON in web/data/ (gold tables, plus silver flood zones and gauges)"]
+    SV["GitHub Pages web map: static PMTiles files read by MapLibre in the browser (published by GitHub Actions, no server)"]
+    EXPORT --> SV
   end
 
   subgraph DELIVERY["Delivery"]
     D1["Me: ad hoc queries in the DuckDB CLI and UI (DuckDB with DuckLake)"]
+    D2["Anyone: opens the public map in a browser"]
   end
 
-  S1 & S3 & S4 & S5 & S6 & S7 & S8 & S9 --> I1
+  S1 & S3 & S4 & S5 & S6 & S7 & S8 & S9 & S10 & S11 --> I1
   I1 --> BRONZE
   SILVER --> GATE
   GATE -->|"Refresh - DuckLake"| CATALOG
   CATALOG --> D1
-  CATALOG ~~~ SV
-  SV ~~~ D1
+  GOLD -->|"by hand, after the checks pass"| EXPORT
+  SV --> D2
 
   PREFECT -.->|runs ingest| I1
   PREFECT -.->|runs optimize| BRONZE

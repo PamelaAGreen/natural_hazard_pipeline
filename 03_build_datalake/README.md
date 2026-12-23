@@ -5,6 +5,11 @@ change is a recorded commit, and any mistake can be undone. Builds on
 the DuckLake kit from [Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/),
 adapted to my eight silver tables.
 
+*Update 2026-12-23: the lake now holds ten silver tables (`silver_usa_structures`
+and `silver_census_cb_counties` were added by hand in step 10) and five gold
+tables. The counts and snapshots below are from the first build; see
+[`10_web_map/`](../10_web_map/).*
+
 ## What a data lake and a catalog are
 
 - **Data lake:** data stored as open files (here, Parquet) and queried

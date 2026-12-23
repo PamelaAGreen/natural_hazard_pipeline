@@ -16,6 +16,9 @@ The pipeline is built two ways side by side:
 Use whichever suits you. Both read the same configs and write the same
 files.
 
+**The live map:** <https://pamelaagreen.github.io/natural_hazard_pipeline/>
+(a static web map of the Rhode Island flood exposure, built in step 10).
+
 Built while working through [Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/).
 Matt's original kit is not in this repo; the versions here are adapted to this project.
 
@@ -23,18 +26,18 @@ Matt's original kit is not in this repo; the versions here are adapted to this p
 
 **Foundations: complete.** The data is landed, stored, named, scheduled
 and trusted (steps 01 to 05 below). Steps 06 to 08 add the architecture,
-the transforms and the spatial joins.
+the transforms and the spatial joins. Step 10 adds the web map.
 
-**First gold tables:** `structures_master`, `huc12_summary` and
-`huc12_occupancy`, built by the
-nightly transforms (steps 07 and 08).
+**The five gold tables:** `structures_master`, `huc12_summary` and
+`huc12_occupancy` (steps 07 and 08), then `buildings` and `aoi_outline`
+(step 10), all built by the nightly transforms.
 
 The results are screening-level estimates from public data, not a risk
 assessment; see "Limits of the data" in
 [`08_spatial_joins/README.md`](08_spatial_joins/README.md#limits-of-the-data).
 
-**Next:** more gold layers built on this foundation: analysis,
-classification, web mapping and cloud deployment.
+**Next:** more gold layers built on this foundation: analysis and
+classification.
 
 ## How the data flows
 
@@ -49,11 +52,11 @@ public sources ──▶ bronze ──▶ silver ──▶ gate ──▶ lake
 |---|---|---|
 | **Bronze** | `data/bronze/` | the source data as landed, raw: native CRS, fields as delivered, saved as (Geo)Parquet (rasters as GeoTIFF) |
 | **Silver** | `data/silver/` | one Parquet file per layer: GeoParquet in EPSG:4326 with a `bbox` column, Hilbert-sorted over the area of interest, ZSTD (valid MULTIPOLYGONs, or POINTs for gauges and structures); the daily gauge values are a plain table |
-| **Lake** | `data/catalog/` and `data/lake/` | a DuckLake catalog over the silver tables, with every change kept as a snapshot, plus the derived tables built by `transform/` (`structures_master`, `huc12_summary`, `huc12_occupancy`) |
+| **Lake** | `data/catalog/` and `data/lake/` | a DuckLake catalog over the silver tables, with every change kept as a snapshot, plus the five gold tables built by `transform/` (`structures_master`, `huc12_summary`, `huc12_occupancy`, `buildings`, `aoi_outline`) |
 
 `data/` is not in git; the pipeline rebuilds it.
 
-## The Foundations steps
+## The steps
 
 Each step has its own folder with a `README.md` (what it does, the
 decisions behind it, results and lessons) and a runbook (the agent
@@ -69,6 +72,7 @@ prompts, in order). Start there for the details.
 | **06 Architecture** | Draws the system as it runs today and defends every box: a diagram, a decision log and named risks. No code | [`06_architecture/`](06_architecture/) | none | `06-draw-the-architecture`, `06-defend-the-architecture` |
 | **07 Idempotency and transforms** | Proves the nightly run is safe to rerun, then builds derived lake tables from numbered SQL files, each with a grain check | [`07_idempotency_determinism/`](07_idempotency_determinism/) | `transform.sh` | `07-make-it-idempotent`, `07-add-a-transform`, `07-dev-sandbox` |
 | **08 Spatial joins** | Joins the structures to HUC12 watersheds and FEMA flood bands (SFHA, 0.2%, outside), summarizes each watershed with its gauges, and benchmarks the join in DuckDB and SedonaDB | [`08_spatial_joins/`](08_spatial_joins/) | `transform.sh` | `08-the-big-join`, `08-benchmark-an-engine`, `07-add-a-transform`, `07-dev-sandbox` |
+| **10 Web map** | Exports the gold tables as PMTiles and JSON and publishes a static MapLibre map with GitHub Pages: subbasins by flood band, flood zones, gauges, one polygon per building, an outline of the area, and four basemaps | [`10_web_map/`](10_web_map/) | `scripts/10_export_web.sh` | `10-export-web-layers`, `07-add-a-transform`, `07-dev-sandbox` |
 
 **Architecture:** how the pieces fit together is in [`docs/architecture.mmd`](docs/architecture.mmd) (Mermaid diagram), with the reasons and named risks in [`docs/architecture-decisions.md`](docs/architecture-decisions.md).
 
@@ -93,6 +97,10 @@ natural_hazard_pipeline/
 ├── 06_architecture/
 ├── 07_idempotency_determinism/
 ├── 08_spatial_joins/
+├── 10_web_map/                ← step docs: README and runbook
+├── web/                       ← the static map: index.html, css/, js/, and data/ (PMTiles and JSON)
+├── docs/                      ← the architecture diagram and the decision log
+├── .github/workflows/         ← pages.yml, publishes web/ with GitHub Pages
 ├── ingest.sh                  ← nightly step: download
 ├── optimize.sh                ← nightly step: build silver
 ├── checks.sh                  ← nightly step: the contract gate
@@ -233,6 +241,22 @@ set there with the CRS settings (`silver_crs: EPSG:4326` for storage,
 | `12` | USACE National Structure Inventory | `silver_usace_nsi_structures` |
 | `13` | USGS watersheds (WBD HUC12) | `silver_usgs_wbd_huc12` |
 | `14` | MRLC land cover (raster) | not run |
+| `16` | USA Structures building outlines (FEMA and Oak Ridge National Laboratory), by hand | `silver_usa_structures` |
+| `17` | Census cartographic boundary counties (clipped to the shoreline), by hand | `silver_census_cb_counties` |
+
+## Publishing your own copy
+
+The map is the folder `web/`, so any host that serves files and honors HTTP
+Range requests works. To publish a copy on GitHub Pages: fork or push the
+repo, then in the repository go to Settings, Pages, and set Source to
+"GitHub Actions". `.github/workflows/pages.yml` publishes `web/` whenever
+`main` changes anything under it, and you can run it by hand from the Actions
+tab. To try the map locally, run `python3 scripts/serve_web.py 8765` and open
+<http://localhost:8765/>; Python's built-in `http.server` does not serve Range
+requests, so the map will not start with it. To rebuild the tiles for your own
+area, change `configs/_aoi.yaml`, rebuild the lake, and run
+`scripts/10_export_web.sh all`; the details are in
+[`10_web_map/`](10_web_map/).
 
 ## How this was built
 
