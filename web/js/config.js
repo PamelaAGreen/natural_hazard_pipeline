@@ -325,7 +325,7 @@ const CONFIG = {
       { heading: 'Credits', paragraphs: [
         'By Pamela Green.',
         'Pipeline techniques learned while working through the exercises in Matt Forrest’s SpatialLab (Modern GIS) course; skills taken from it are credited in the repo.',
-        'Built by Pamela Green with an AI coding assistant.',
+        'Built by Pamela Green with Claude Code (Anthropic) as an AI coding assistant.',
       ], links: [
         { label: 'Matt Forrest’s SpatialLab', url: 'https://forrest.nyc/go/spatial-lab/' },
         { label: 'Source code on GitHub', url: 'https://github.com/PamelaAGreen/natural_hazard_pipeline' },
