@@ -71,6 +71,18 @@ notes: >
   75,550,506 bytes); the centred 0.1 x 0.1 degree window returns 8,034
   buildings from both files, in about 0.034 s from silver vs 0.073 s from
   bronze.
+  Imagery years (measured 2026-12-23): IMAGE_DATE runs from 2011-08-30 to
+  2025-10-25. By year: 2025 79.2% (314,695), 2011 12.1% (48,193; the
+  SOURCE = NGA structures, the rest are SOURCE = ORNL), 2019 5.8% (23,103),
+  2018 1.1% (4,528), 2024 0.7% (2,740), 2016 0.5% (1,983), 2022 0.3%
+  (1,083), 2021 0.2% (723), 2023 (127) and 2014 (37), and 76 null.
+  PROD_DATE: 2026 80.4% (319,444, latest 2026-03), 2020 7.5% (29,651),
+  2011 12.1% (48,193). NSI points are the 2026 release, so most footprints
+  are about a year older than the NSI points; the 12.1% from 2011 imagery
+  are the likeliest to lack a newer building.
+  lake.buildings is built from this layer (transform/40_buildings.sql): one
+  row per building, NSI points linked by location (inside, else nearest
+  within 20 m in EPSG:5070). Since 2026-12-23 it replaces Overture there.
   Rebuild silver by hand (this layer is not in optimize.sh, so the nightly
   never rebuilds it; run it after a new bronze ingest):
   scripts/02_optimize_silver.sh --force usa_structures
