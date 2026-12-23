@@ -1,0 +1,56 @@
+name: census_cb_counties
+description: Census cartographic boundary county polygons (shoreline-clipped, 1:500,000) for the AOI counties, for display and map clipping.
+
+tool: ogr2ogr
+
+source:
+  url: https://www2.census.gov/geo/tiger/GENZ2025/shp/cb_2025_us_county_500k.zip
+  layer: cb_2025_us_county_500k
+
+filter:
+  bbox: none
+  where: "STATEFP = '{state_fips}' AND GEOID IN ({county_fips})"   # from state_fips and county_fips in _aoi.yaml
+
+output:
+  dir: data/bronze
+  file: bronze_census_cb_counties.parquet
+  format: geoparquet
+
+crs:
+  storage: EPSG:4326
+  native: EPSG:4269
+
+notes: >
+  Run by hand, not in the nightly (the file changes once a year):
+  scripts/01_ingest_bronze.sh census_cb_counties
+  What it is: the Census Bureau's cartographic boundary file for counties,
+  1:500,000. Unlike the TIGER/Line county file (configs/06), which follows the
+  legal boundary and includes coastal water, the cartographic boundary files
+  are clipped to the shoreline and generalized (simplified) for display at
+  small scales. Use them for drawing and for clipping to land. Do not use
+  them for area or distance calculations: generalization changes the
+  geometry, so use the TIGER/Line file or measure in measure_crs from
+  better data. ALAND and AWATER are the Census Bureau's official land and
+  water areas (as in the TIGER/Line file), not measured from these
+  generalized shapes. Checked 2026-12-23 against the 2020 TIGER/Line file in
+  bronze_tiger_counties: they differ by under 0.01% for the 5 counties (only
+  Bristol's ALAND is identical), so they are the same measure, not the same
+  numbers.
+  Landed 2026-12-23: 5 rows (Bristol and Kent, Providence as POLYGON; Newport
+  and Washington as MULTIPOLYGON; the parquet geometry column is MultiPolygon),
+  30,568 bytes, native EPSG:4269. 103 to 629 vertices per county, against 249
+  to 2,078 in the TIGER/Line file.
+  Vintage: 2025 cartographic boundary files (GENZ2025), file last modified
+  2026-04-23, DBF dated 2026-04-10. The newest GENZ folder on
+  www2.census.gov/geo/tiger/ was GENZ2025 when this was added (2026-12-23);
+  GENZ2026 did not exist yet. Shapefile in NAD83 (EPSG:4269), kept as it
+  arrives. Fields as delivered: STATEFP, COUNTYFP, COUNTYNS, GEOIDFQ, GEOID,
+  NAME, NAMELSAD, STUSPS, STATE_NAME, LSAD, ALAND, AWATER. One row per AOI
+  county.
+  Rebuild by hand: run the command above. For a newer vintage, change the year
+  in the url and the layer name together (cb_YYYY_us_county_500k, GENZ YYYY),
+  check the newest year with a request to
+  https://www2.census.gov/geo/tiger/, then rerun and rebuild silver, the lake
+  table and the transforms that read it. The AOI counties come from
+  county_fips and state_fips in configs/_aoi.yaml, so this works for any area
+  of interest.

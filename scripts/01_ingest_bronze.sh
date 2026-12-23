@@ -809,6 +809,7 @@ method_for() {
     usgs_wbd_huc12)        echo "land_esrijson|ogr2ogr ESRIJSON query, AOI envelope" ;;
     mrlc_land_cover)       echo "land_mrlc|curl ZIP to data/_tmp, gdal_translate COG, checklist" ;;
     usa_structures)        echo "land_arcgis_paged|ArcGIS REST query, state where, paged by OBJECTID ranges" ;;
+    census_cb_counties)    echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;
     *)                     echo "" ;;
   esac
 }
