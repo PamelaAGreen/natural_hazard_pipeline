@@ -54,3 +54,12 @@ notes: >
   table and the transforms that read it. The AOI counties come from
   county_fips and state_fips in configs/_aoi.yaml, so this works for any area
   of interest.
+  Silver (2026-12-23): by hand, scripts/02_optimize_silver.sh --force
+  --if-changed census_cb_counties (not in the nightly). Transformed from
+  EPSG:4269 to 4326, geometry_bbox (float32, in 4269) dropped and replaced by a
+  4326 bbox, bronze keeps it. Polygon repair applied: 0 invalid in bronze, all
+  5 rows are MULTIPOLYGON in silver (bronze had 3 POLYGON, 2 MULTIPOLYGON).
+  No same-ID merge, no renames. Hilbert sort over the AOI, zstd, one row
+  group. 5 rows in both; 23,309 bytes vs 30,568 bronze. The 0.1 x 0.1 degree
+  window returns 2 counties from both (about 0.001 s vs 0.026 s, too small a
+  layer for the timing to mean much).
