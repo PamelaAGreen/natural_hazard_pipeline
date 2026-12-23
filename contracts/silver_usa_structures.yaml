@@ -1,0 +1,32 @@
+# Contract for one table. Every line here is a promise the gate tests
+# nightly. If a promise stops being true on purpose, change it HERE.
+
+table: silver_usa_structures
+description: USA Structures (FEMA/ORNL) building polygons for the AOI's state, in EPSG:4326 as valid, non-null multipolygons, with a bbox for fast windowed queries.
+
+schema:                 # from DESCRIBE; only what downstream depends on
+  required_columns:
+    - {name: geometry, type: GEOMETRY}
+    - {name: bbox, type: STRUCT}
+    - {name: OBJECTID, type: BIGINT}
+    - {name: UUID, type: VARCHAR}
+    - {name: BUILD_ID, type: INTEGER}
+    - {name: OCC_CLS, type: VARCHAR}
+
+geometry:
+  crs: EPSG:4326        # the silver standard from week 2
+  validity: required    # invalid polygons give wrong answers, not errors
+  nulls: reject         # or: quarantine
+
+extent:
+  bbox: aoi             # from configs/_aoi.yaml — never typed coordinates
+  tolerance_deg: 0.05   # a little slack for edge geometries
+
+freshness:
+  max_age_hours: 8760   # 365 days; not in the nightly run, so the file changes only when rebuilt by hand (scripts/02_optimize_silver.sh --force usa_structures); the service's data was last edited 2026-10-29
+
+volume:
+  min_rows: 317800      # 80% of today's count, 397,288 (the skill's rule of thumb)
+
+on_violation: quarantine   # quarantine | halt — both stop the run;
+                           # quarantine also saves offending rows to data/quarantine/
