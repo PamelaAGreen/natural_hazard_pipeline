@@ -64,7 +64,7 @@ ALLOWED    missing at zoom {max}: {id column}=... area=... m2 ...   (flood_zones
 may be missing at the max zoom if its area is under 10 m² (measured in
 `measure_crs`) and no structure in `lake.structures_master` falls inside
 it; the card says why (a sliver thinner than a 0.45 m pixel cannot be
-drawn). Report every `ALLOWED` line with its id (`FLD_AR_ID` for flood zones, `id` for buildings) and area, never
+drawn). Report every `ALLOWED` line with its id (`FLD_AR_ID` for flood zones, `build_id` for buildings) and area, never
 summarise them away. Any other missing polygon is a `FAIL`. Do not widen
 the tolerance (area, structures or layers) to make a run pass; that is a
 change to the card and the script, with approval.

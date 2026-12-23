@@ -29,7 +29,7 @@ const CONFIG = {
   basemapStyle: 'https://tiles.openfreemap.org/styles/positron',
 
   // Shown in the map's attribution control, next to the basemap's own credit.
-  attribution: 'Data: FEMA NFHL, USACE NSI, USGS; Overture Maps Foundation, © OpenStreetMap contributors',
+  attribution: 'Data: FEMA NFHL, USACE NSI, USGS; USA Structures (FEMA/ORNL)',
 
   map: {
     minZoom: 7,                 // the subbasin tiles start at zoom 7
@@ -133,9 +133,9 @@ const CONFIG = {
       };
       if (!(p.matched === true || p.matched === 'true')) {
         lines.push(['', 'No NSI record']);
-        if (has(p.class)) lines.push(['Overture class', p.class]);
+        if (has(p.occ_cls)) lines.push(['Occupancy class (USA Structures)', p.occ_cls]);
         if (has(p.flood_band)) lines.push(['Flood band', band(p.flood_band)]);
-        return { title: 'Building (Overture outline)', lines };
+        return { title: 'Building (USA Structures outline)', lines };
       }
       if (has(p.flood_band)) lines.push(['Flood band', band(p.flood_band)]);
       if (has(p.flood_band_nsi) && p.flood_band_nsi !== p.flood_band) {
@@ -147,7 +147,7 @@ const CONFIG = {
       if (has(p.val_struct)) lines.push(['Structure value', f.usd(p.val_struct) + ' (USACE modeled estimate)']);
       pair('Night population (2 AM)', p.pop2amu65, p.pop2amo65);
       pair('Day population (2 PM)', p.pop2pmu65, p.pop2pmo65);
-      return { title: 'Building (Overture outline)', lines };
+      return { title: 'Building (USA Structures outline)', lines };
     },
   },
 
@@ -182,7 +182,7 @@ const CONFIG = {
     },
     {
       id: 'buildings',
-      label: 'Buildings (Overture outlines)',
+      label: 'Buildings (USA Structures outlines)',
       note: 'zoom 13 and closer',
       source: 'buildings',
       defaultOn: true,

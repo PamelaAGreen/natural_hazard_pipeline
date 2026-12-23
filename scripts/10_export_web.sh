@@ -99,7 +99,7 @@ card_settings() {
     "Building outlines")
       MIN_ZOOM=13; MAX_ZOOM=14; TARGET_BYTES=52428800; TARGET_LABEL="50 MB"
       CARD_FLAGS=""
-      TOL_ID_COL="id"; TOL_AREA_M2=10; TOL_STRUCTURES="lake.structures_master"; TOL_MAX_MISSING=100 ;;
+      TOL_ID_COL="build_id"; TOL_AREA_M2=10; TOL_STRUCTURES="lake.structures_master"; TOL_MAX_MISSING=100 ;;
     *)
       echo "No tippecanoe settings for card section '$1'. Sections: HUC12 polygons, FEMA flood-zone polygons, Gauge points, Structure points, Building outlines." >&2
       exit 1 ;;
