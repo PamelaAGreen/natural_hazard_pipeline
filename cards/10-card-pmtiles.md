@@ -42,7 +42,7 @@ The decisions, in order, with starting values. No hard rules exist; these are un
 * `--base-zoom=7`: points are kept at and above the base zoom. The default is the max zoom, which thins every lower zoom by 2.5x per level and would drop gauges.
 * No `--drop-*`, `--cluster-*` or `--gamma` flag: the same reason; a gauge is never merged with a neighbour.
 
-## Structure points (360,531 features, zoom 11-14, under 50 MB)
+## Structure points (360,549 features, zoom 11-14, under 50 MB)
 
 * `--minimum-zoom=11 --maximum-zoom=14`: the range from the plan.
 * `--base-zoom=13`: every point is kept at zoom 13 and 14; thinning happens only below 13.
@@ -58,10 +58,10 @@ The decisions, in order, with starting values. No hard rules exist; these are un
 * **Allowed misses at zoom 14:** the sub-pixel rule from the flood-zone section applies here unchanged. A building may be missing from the zoom-14 tiles only if its area is under 10 m² (measured in `measure_crs`) and no structure in `lake.structures_master` falls inside it. Any other missing building still fails. The `build_id` of every allowed miss is printed as an `ALLOWED` line (read from the lake table, so it works though `build_id` is not a tile column).
   * Found in Rhode Island: none with USA Structures. (The earlier Overture build had two, 0.95 m² and 0.64 m², with no structure inside either.)
 
-## AOI outline (1 feature, 2,669 vertices, zoom 6-14, under 1 MB)
+## AOI outline (1 feature, 1,289 vertices, zoom 6-14, under 1 MB)
 
 * `--minimum-zoom=6 --maximum-zoom=14`: one zoom below the subbasins, so the outline is there as soon as the map shows the whole area, and up to the closest zoom of the building outlines.
-* `--no-line-simplification --no-tiny-polygon-reduction`: keep all detail at every zoom. Why: it is one polygon with only 2,669 vertices (the TIGER county boundaries, unioned), so the full geometry costs almost nothing, and a simplified coastline would drift off the subbasin and flood-zone edges it is drawn over.
+* `--no-line-simplification --no-tiny-polygon-reduction`: keep all detail at every zoom. Why: it is one polygon with only 1,289 vertices (the Census cartographic boundary counties, clipped to the shoreline, unioned), so the full geometry costs almost nothing, and a simplified coastline would drift off the subbasin and flood-zone edges it is drawn over.
 * No `--drop-*` or `--coalesce-*` flag: one feature cannot overflow a tile, and any of those flags would only add a way to lose it.
 * Columns: `name` only.
 
@@ -70,7 +70,7 @@ The decisions, in order, with starting values. No hard rules exist; these are un
 A built tileset proves itself: the file is under its size target, and the feature count at the max zoom matches the source. Check both for every layer.
 
 * **Size:** `ls -l` each `.pmtiles` against the target above.
-* **Count at max zoom:** decode the max-zoom tiles with `tippecanoe-decode` and compare with the DuckDB row count (HUC12 76, FEMA 7,187, gauges 506, structures 360,531, buildings 397,288, AOI outline 1). Polygons cut at a tile edge appear in more than one tile, so count unique features, not tile rows. The only allowed shortfall is the sliver tolerance above (flood zones and buildings).
+* **Count at max zoom:** decode the max-zoom tiles with `tippecanoe-decode` and compare with the DuckDB row count (HUC12 76, FEMA 7,187, gauges 506, structures 360,549, buildings 397,288, AOI outline 1). Polygons cut at a tile edge appear in more than one tile, so count unique features, not tile rows. The only allowed shortfall is the sliver tolerance above (flood zones and buildings).
 * **The as-needed flags can also act at the max zoom** if a tile overflows. If a count comes up short at the max zoom, raise `--maximum-tile-bytes` rather than accept the loss.
 * **Run output:** tippecanoe prints a message when it drops or merges features; read it, don't skip it.
 

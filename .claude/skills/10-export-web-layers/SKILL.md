@@ -17,7 +17,7 @@ they change the config or the card, not this skill and not the output.
 The export works for any area of interest: the area is whatever the lake
 tables were built for (`configs/_aoi.yaml`). Rhode Island is the worked
 example: `huc12` is 76 rows, `flood_zones` 7,187, `gauges` 506,
-`structures` 360,531, `buildings` 397,288, `huc12_occupancy` 387.
+`structures` 360,549, `buildings` 397,288, `huc12_occupancy` 387.
 
 ## Steps
 
