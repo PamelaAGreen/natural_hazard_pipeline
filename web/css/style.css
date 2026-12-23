@@ -270,6 +270,27 @@ select {
 .sb-table tr.is-selected th, .sb-table tr.is-selected td { font-weight: 700; background: #eef3fa; }
 .sb-note { margin: 0.4rem 0 0; font-size: 0.78rem; color: var(--muted); }
 
+/* ---- Basemap choice ---- */
+.radio { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 2.5rem; margin-right: 1.1rem; cursor: pointer; }
+.radio input { width: 1.1rem; height: 1.1rem; margin: 0; }
+
+/* The note on the map while Imagery is chosen */
+.map-note {
+  position: absolute;
+  top: 0.6rem;
+  left: 0.6rem;
+  z-index: 2;
+  max-width: calc(100% - 5rem);
+  padding: 0.25rem 0.55rem;
+  font-size: 0.78rem;
+  line-height: 1.3;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 0.35rem;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
 /* ---- Ranked list ---- */
 .ranking { margin: 0.5rem 0 0.25rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--line); }
 .ranking summary { font-weight: 600; padding: 0.5rem 0; cursor: pointer; }

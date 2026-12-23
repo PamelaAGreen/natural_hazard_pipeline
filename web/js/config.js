@@ -26,7 +26,58 @@ const COLORS = {
 };
 
 const CONFIG = {
-  basemapStyle: 'https://tiles.openfreemap.org/styles/positron',
+  // Basemap. The two OpenFreeMap styles are merged into ONE map style at start
+  // (they share one vector tile source, sprite and fonts), so switching between
+  // them never reloads the map: the data layers, the selected subbasin and the
+  // view stay as they are. Each style's layers are shown or hidden by mode and,
+  // in Auto, by zoom.
+  //   styles           the two style URLs
+  //   autoSwitchZoom   Auto shows Light below this zoom and Streets from it
+  //   options          the radio buttons; the first is the default (defaultId)
+  //   hint             text under the radio buttons; {zoom} is autoSwitchZoom
+  //   hideLayers       basemap layers (by their name in the styles) that are hidden
+  //                    in every mode. The styles draw OpenStreetMap's buildings,
+  //                    which are patchy (mapped in some areas, missing in others),
+  //                    so with the Building outlines overlay off they would look like
+  //                    our data. Buildings come only from the overlay.
+  //   storageKey       where the choice is remembered (localStorage)
+  //   imagery          USGS Imagery Only (The National Map), raster tiles drawn above
+  //                    the Streets style's land and water fills and below its roads
+  //                    and labels. maxzoom: the service stops at zoom 16 (scale
+  //                    1:9,028; zoom 17 and up return 404) and its zoom 16 tiles
+  //                    are the sharpest it has. The imagery is fully opaque up to
+  //                    maxzoom, fades out by fadeToZoom, and the Streets style
+  //                    underneath shows beyond. note: the small label on the map
+  //                    while Imagery is chosen ({zoom} is maxzoom).
+  //                    subbasinFillOpacity: the choropleth opacity while imagery
+  //                    is shown, lower than choropleth.fillOpacity.
+  basemaps: {
+    heading: 'Basemap',
+    storageKey: 'floodmap.basemap',
+    defaultId: 'auto',
+    styles: {
+      light:   'https://tiles.openfreemap.org/styles/positron',
+      streets: 'https://tiles.openfreemap.org/styles/liberty',
+    },
+    autoSwitchZoom: 13,
+    hideLayers: ['building', 'building-3d'],
+    options: [
+      { id: 'auto',    label: 'Auto' },
+      { id: 'light',   label: 'Light' },
+      { id: 'streets', label: 'Streets' },
+      { id: 'imagery', label: 'Imagery' },
+    ],
+    hint: 'Auto shows the Light map zoomed out and Streets from zoom {zoom}, where buildings appear.',
+    imagery: {
+      tiles: ['https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}'],
+      tileSize: 256,
+      maxzoom: 16,
+      fadeToZoom: 17,
+      attribution: 'Imagery: <a href="https://www.usgs.gov/core-science-systems/national-geospatial-program/national-map" target="_blank" rel="noopener noreferrer">USGS The National Map</a> (USDA, USGS orthoimagery)',
+      note: 'Imagery shown up to zoom {zoom}; street map beyond',
+      subbasinFillOpacity: 0.5,
+    },
+  },
 
   // Shown in the map's attribution control, next to the basemap's own credit.
   attribution: 'Data: FEMA NFHL, USACE NSI, USGS; USA Structures (FEMA/ORNL)',
@@ -94,6 +145,9 @@ const CONFIG = {
     noneColor: '#eceff1',       // subbasins with nothing in the band
     noneLabel: 'None in this band',
     fillOpacity: 0.8,
+    // The fill fades out as you zoom in, in every basemap (the outlines stay): full
+    // opacity up to zoom fullUntil, none from zoom noneBy.
+    fade: { fullUntil: 12, noneBy: 14 },
     // Subbasin outlines: a white casing under a thin dark grey line, so they
     // show on light and on dark fills (widths in px)
     outline: {
@@ -321,7 +375,7 @@ const CONFIG = {
       ] },
       { heading: 'How to read the map', paragraphs: [
         'The four bands. 100-year is the FEMA special flood hazard area (a 1 percent chance of flooding in any year). Additional risk is the area outside it that would flood in a 500-year flood (the 0.2 percent annual chance zone, including areas protected by levees). 500-year is the two together. Outside both is everything else.',
-        'Colors. The 100-year, additional risk and 500-year views share one color scale, with breaks taken from the 500-year values, so the same color means the same amount in all three. Outside both has its own scale, so its colors cannot be compared with the flood views. Changing the metric recomputes the breaks.',
+        'Colors. The subbasin colors fade out as you zoom in and are gone by zoom 14, leaving the outlines so the buildings and imagery show; zoom out to see them. The 100-year, additional risk and 500-year views share one color scale, with breaks taken from the 500-year values, so the same color means the same amount in all three. Outside both has its own scale, so its colors cannot be compared with the flood views. Changing the metric recomputes the breaks.',
         'The dashed orange outline marks a subbasin that has structures in the chosen band and no USGS stream gauge. It says nothing about monitoring by others.',
         'Buildings and NSI points. Building outlines (zoom 13 and closer) are colored by the flood band of the outline, using FEMA’s rule: a building is in a flood zone if any part of it touches the zone, however small the overlap. NSI points (zoom 11 and closer, off by default) mark one spot for each structure, usually inside its building, so a building that only touches a zone at a corner is outside by its point. The subbasin totals, the panel tables and the ranked list count NSI points, so they differ from what the outlines show. Grey outlines have no NSI point.',
       ] },
@@ -330,7 +384,8 @@ const CONFIG = {
         'Building outlines: USA Structures (FEMA and Oak Ridge National Laboratory). About 79 percent are mapped from 2025 imagery, and the rest from older imagery, mostly 2011 and 2019, so newer buildings may be missing. Each NSI point is linked to the outline that contains it or, failing that, the nearest one within 20 metres.',
         'Flood zones: FEMA National Flood Hazard Layer, as published when the data was last pulled.',
         'Gauges: USGS monitoring locations (stream and coastal). Subbasins: USGS Watershed Boundary Dataset, HUC12. Both as served by USGS when last pulled.',
-        'Basemap: OpenFreeMap, OpenMapTiles and OpenStreetMap. Some sources refresh nightly and others by hand (NSI, USA Structures, WBD), and these web layers are exported by hand, so they can be older than the sources.',
+        'Imagery (under Basemap): USGS Imagery Only from The National Map, built from USDA and USGS orthoimagery. Image dates and detail vary by place. It is shown up to zoom 16, the most detail the service has; beyond that it fades out and the street map shows instead.',
+        'Basemap: OpenFreeMap, OpenMapTiles and OpenStreetMap. Auto (the default) shows the Light map zoomed out and the Streets map from zoom 13, where buildings appear; Light, Streets and Imagery fix the choice at every zoom. Some sources refresh nightly and others by hand (NSI, USA Structures, WBD), and these web layers are exported by hand, so they can be older than the sources.',
       ] },
       { heading: 'Limits', paragraphs: [
         'These are screening-level estimates, not a vetted risk assessment. The NSI is meant for screening and regional analysis, so read the HUC12 totals rather than single structures. Values are not market values and tend to run low, population is modeled from census blocks and leaves out visitors and people outdoors, and mobile homes may be undercounted. Flood zones are regulatory maps, not a forecast of any one storm, and a structure outside both bands can still flood.',

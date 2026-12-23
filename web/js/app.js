@@ -396,6 +396,8 @@
     }
     $('band-hint').textContent = C.bandHint;
 
+    buildBasemapControl();
+
     const select = $('metric-select');
     for (const metric of C.metrics) {
       const opt = document.createElement('option');
@@ -432,6 +434,144 @@
     }
 
     buildAbout();
+  }
+
+  // ---------------------------------------------------------------- basemap
+  const BM = C.basemaps;
+  let lightIds = [], streetsIds = [];   // the merged style's two layer groups
+  let basemapRanges = {};               // each basemap layer's own zoom range
+  let noteEl = null;
+
+  function storedBasemap() {
+    let id = null;
+    try { id = localStorage.getItem(BM.storageKey); } catch (e) { /* storage blocked: use the default */ }
+    return BM.options.some((o) => o.id === id) ? id : BM.defaultId;
+  }
+
+  async function fetchJson(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(url + ': HTTP ' + response.status);
+    return response.json();
+  }
+
+  // One style from the two: same sources, sprite and fonts, layer ids prefixed
+  // with light: and streets:. Order: each style's lower layers (fills, lines),
+  // then each style's symbols (labels and icons) on top, so the data layers,
+  // added before the first label, sit above every road and below every label.
+  async function buildBasemapStyle() {
+    const [light, streets] = await Promise.all([fetchJson(BM.styles.light), fetchJson(BM.styles.streets)]);
+    for (const key of ['sprite', 'glyphs']) {
+      if (light[key] !== streets[key]) throw new Error('The two basemap styles use different ' + key + '; they cannot be merged.');
+    }
+    for (const id of Object.keys(light.sources)) {
+      if (id in streets.sources && JSON.stringify(light.sources[id]) !== JSON.stringify(streets.sources[id])) {
+        throw new Error('The two basemap styles define the source ' + id + ' differently; they cannot be merged.');
+      }
+    }
+    const tag = (layers, prefix) => layers.map((l) => Object.assign({}, l, { id: prefix + l.id }));
+    const L = tag(light.layers, 'light:'), S = tag(streets.layers, 'streets:');
+    const low = (layers) => layers.filter((l) => l.type !== 'symbol');
+    const sym = (layers) => layers.filter((l) => l.type === 'symbol');
+    lightIds = L.map((l) => l.id);
+    streetsIds = S.map((l) => l.id);
+    basemapRanges = {};
+    for (const l of L.concat(S)) basemapRanges[l.id] = [l.minzoom === undefined ? 0 : l.minzoom, l.maxzoom === undefined ? 24 : l.maxzoom];
+    return {
+      version: 8,
+      sprite: light.sprite,
+      glyphs: light.glyphs,
+      sources: Object.assign({}, light.sources, streets.sources),
+      layers: low(L).concat(low(S), sym(L), sym(S)),
+    };
+  }
+
+  function buildBasemapControl() {
+    $('basemap-heading').textContent = BM.heading;
+    $('basemap-hint').textContent = BM.hint.replace('{zoom}', BM.autoSwitchZoom);
+    const box = $('basemap-options');
+    for (const opt of BM.options) {
+      const label = document.createElement('label');
+      label.className = 'radio';
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'basemap';
+      input.value = opt.id;
+      input.checked = opt.id === state.basemap;
+      input.addEventListener('change', () => {
+        if (!input.checked) return;
+        state.basemap = opt.id;
+        try { localStorage.setItem(BM.storageKey, opt.id); } catch (e) { /* not remembered */ }
+        applyBasemap();
+      });
+      label.append(input, document.createTextNode(' ' + opt.label));
+      box.appendChild(label);
+    }
+  }
+
+  // The imagery layer sits above the Streets style's land and water fills and
+  // below its roads and labels. It fades out between maxzoom and fadeToZoom; the
+  // Streets style underneath shows through.
+  function addImagery() {
+    const im = BM.imagery;
+    map.addSource('imagery', {
+      type: 'raster', tiles: im.tiles, tileSize: im.tileSize, maxzoom: im.maxzoom, attribution: im.attribution,
+    });
+    const firstLine = map.getStyle().layers.find((l) => l.id.startsWith('streets:') && l.type === 'line');
+    map.addLayer({
+      id: 'imagery', type: 'raster', source: 'imagery',
+      layout: { visibility: 'none' },
+      paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], im.maxzoom, 1, im.fadeToZoom, 0] },
+    }, firstLine ? firstLine.id : undefined);
+
+    noteEl = document.createElement('div');
+    noteEl.className = 'map-note';
+    noteEl.hidden = true;
+    noteEl.textContent = im.note.replace('{zoom}', im.maxzoom);
+    map.getContainer().appendChild(noteEl);
+  }
+
+  // Basemap layers that are never shown (see hideLayers in config.js)
+  function hiddenBasemapLayer(id) {
+    return BM.hideLayers.includes(id.replace(/^(light|streets):/, ''));
+  }
+
+  // Show or hide a basemap layer, within an optional zoom window that is
+  // intersected with the layer's own range
+  function setBasemapLayer(id, visible, lo, hi) {
+    const own = basemapRanges[id];
+    if (hiddenBasemapLayer(id)) visible = false;
+    const min = Math.max(own[0], lo === undefined ? 0 : lo);
+    const max = Math.min(own[1], hi === undefined ? 24 : hi);
+    if (!visible || min >= max) {
+      map.setLayoutProperty(id, 'visibility', 'none');
+      return;
+    }
+    map.setLayoutProperty(id, 'visibility', 'visible');
+    map.setLayerZoomRange(id, min, max);
+  }
+
+  // Auto: Light below autoSwitchZoom, Streets from it, by layer zoom ranges (the
+  // map evaluates them every frame, so the two sets of layers swap at exactly
+  // that zoom from the same tiles). Light and Streets: one set at every zoom.
+  // Imagery: the Streets set plus the imagery layer.
+  function applyBasemap() {
+    const mode = state.basemap;
+    const T = BM.autoSwitchZoom;
+    for (const id of lightIds) {
+      if (mode === 'auto') setBasemapLayer(id, true, 0, T);
+      else setBasemapLayer(id, mode === 'light');
+    }
+    for (const id of streetsIds) {
+      if (mode === 'auto') setBasemapLayer(id, true, T, 24);
+      else setBasemapLayer(id, mode === 'streets' || mode === 'imagery');
+    }
+    const imagery = mode === 'imagery';
+    map.setLayoutProperty('imagery', 'visibility', imagery ? 'visible' : 'none');
+    noteEl.hidden = !imagery;
+    const f = C.choropleth.fade;
+    const full = imagery ? BM.imagery.subbasinFillOpacity : C.choropleth.fillOpacity;
+    map.setPaintProperty('huc12-fill', 'fill-opacity',
+      ['interpolate', ['linear'], ['zoom'], f.fullUntil, full, f.noneBy, 0]);
   }
 
   // ------------------------------------------------------------------- about
@@ -855,6 +995,7 @@
 
   // ------------------------------------------------------------------- start
   async function start() {
+    state.basemap = storedBasemap();
     buildControls();
 
     const protocol = new pmtiles.Protocol();
@@ -870,9 +1011,11 @@
     const header = await files[C.map.fitToSource].getHeader();
     const bounds = [[header.minLon, header.minLat], [header.maxLon, header.maxLat]];
 
+    const basemapStyle = await buildBasemapStyle();
+
     map = new maplibregl.Map({
       container: 'map',
-      style: C.basemapStyle,
+      style: basemapStyle,
       bounds,
       fitBoundsOptions: { padding: C.map.fitPadding },
       minZoom: C.map.minZoom,
@@ -900,7 +1043,9 @@
     await new Promise((resolve) => map.on('load', resolve));
     subbasins = await subbasinsReady;
 
+    addImagery();
     addMapLayers(urls);
+    applyBasemap();
     addPopups();
     addSubbasinClick();
     if (isPhone() && !C.ranking.openOnPhone) $('ranking').open = false;
