@@ -7,6 +7,7 @@
 #   scripts/02_optimize_silver.sh --force --if-changed usace_nsi_structures
 #   scripts/02_optimize_silver.sh --force --if-changed usa_structures
 #   scripts/02_optimize_silver.sh --force --if-changed census_cb_counties
+#   scripts/02_optimize_silver.sh --force --if-changed census_cb_cousub
 # usfs_wildfire and usgs_gauge_series_catalog are tables with no silver layer.
 set -e
 cd "$(dirname "$0")"

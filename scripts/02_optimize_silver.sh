@@ -54,7 +54,6 @@
 #   scripts/02_optimize_silver.sh fema_nfhl
 #   scripts/02_optimize_silver.sh usace_nsi_structures cold_test
 #   scripts/02_optimize_silver.sh --force --if-changed census_tracts
-#   scripts/02_optimize_silver.sh --force --if-changed census_cb_cousub   (by hand, not in the nightly)
 #
 # <layer> is the bronze name without the prefix and extension:
 #   data/bronze/bronze_fema_nfhl.parquet  ->  fema_nfhl
