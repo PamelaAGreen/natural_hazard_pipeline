@@ -1,0 +1,26 @@
+# Contract for one table. Every line here is a promise the gate tests
+# nightly. If a promise stops being true on purpose, change it HERE.
+
+table: silver_nfip_claims
+description: OpenFEMA NFIP redacted flood insurance claims (NfipClaims v3) for the AOI's state, one row per claim with every field as delivered, sorted by id; a table with no geometry, redacted to block group, county and NFIP community.
+
+schema:                 # from DESCRIBE; only what downstream depends on
+  required_columns:
+    - {name: id, type: BIGINT}
+    - {name: dateOfLoss, type: TIMESTAMP}
+    - {name: censusGeoid, type: VARCHAR}               # block group, 12 digits; null on about 2% of RI claims
+    - {name: countyCode, type: VARCHAR}                # county FIPS; null on about 1% of RI claims
+    - {name: nfipRatedCommunityNumber, type: VARCHAR}  # the NFIP community ID, the municipal key
+    - {name: amountPaidOnBuildingClaim, type: DOUBLE}
+    - {name: amountPaidOnContentsClaim, type: DOUBLE}
+
+# No geometry: or extent: sections: this table has no geometry column.
+
+freshness:
+  max_age_hours: 1800   # 75 days; FEMA refreshes the dataset monthly and a night that skips (lastDataSetRefresh unchanged) leaves the file unchanged, so the file is normally up to about a month old; 75 days catches a pipeline that has stopped or missed two refreshes
+
+volume:
+  min_rows: 5630        # about 80% of today's 7,038 RI claims, the "something upstream broke" floor; claims only grow
+
+on_violation: quarantine   # quarantine | halt — both stop the run;
+                           # no row-level checks apply here, so nothing is copied to data/quarantine/
