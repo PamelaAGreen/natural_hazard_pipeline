@@ -12,11 +12,16 @@
 --   are generalized (simplified) for display, so this outline is for DRAWING
 --   ONLY. Do not measure area or distance on it.
 --
--- AOI COUNTIES (design, verbatim): county_fips is copied by hand from
---   configs/_aoi.yaml, as in transform 40 (buildings): 44001, 44003, 44005,
---   44007, 44009. The name below is copied by hand from the same file
---   (name: rhode_island). If the AOI changes, change both here by hand. The
---   county code in the Census table is GEOID.
+-- AOI COUNTIES (design, verbatim): lake.silver_census_cb_counties holds only
+--   the AOI counties: config 17 filters the national file by the county_fips
+--   in configs/_aoi.yaml when it is ingested. So the outline is the union of
+--   every row of the table, and no county codes are typed here. This works
+--   for any AOI (a whole state, or a few counties); Rhode Island is the worked
+--   example, with 44001, 44003, 44005, 44007 and 44009. The table is rebuilt
+--   by hand (config 17 is not in the nightly run), so after an AOI change,
+--   re-ingest it before this transform runs.
+--   The name below is still copied by hand from the same file
+--   (name: rhode_island): SQL cannot read the YAML.
 --
 -- COLUMNS: name (configs/_aoi.yaml name), geometry (the union of the county
 --   polygons, as a MULTIPOLYGON, in the stored CRS; nothing is measured).
@@ -29,5 +34,4 @@
 CREATE OR REPLACE TABLE lake.aoi_outline AS
 SELECT 'rhode_island' AS name,
        ST_Multi(ST_CollectionExtract(ST_Union_Agg(geometry), 3)) AS geometry
-FROM lake.silver_census_cb_counties
-WHERE GEOID IN ('44001', '44003', '44005', '44007', '44009');
+FROM lake.silver_census_cb_counties;
