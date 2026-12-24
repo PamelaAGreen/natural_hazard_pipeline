@@ -49,7 +49,8 @@
 --   policies_first      policies in force on first_date
 --   policies_change     policies_ref - policies_first
 --   policies_change_pct 100 x policies_change / policies_first; NULL when
---                       policies_first is 0. Map label: "Change in policies in
+--                       policies_first is 0, and NULL on the county rows (see
+--                       NOT-ASSIGNED ROWS). Map label: "Change in policies in
 --                       force, first date to reference date"
 --   Caveats: the first date may be low by up to about 1% (long terms written
 --   before the data starts, see transform 63). The weights are fixed on
@@ -111,7 +112,12 @@
 --   from the same rows of those transforms: the terms and claims that could be
 --   placed in a county but not in a town. Exposure and the ratio are NULL on
 --   them, not 0, because every building has a town; geometry is NULL because
---   a county's not-assigned share has no shape. A measure with nothing on a
+--   a county's not-assigned share has no shape. policies_change_pct is NULL on
+--   them too: what is not assigned shrinks as old tract codes disappear (for
+--   example Providence county's 21 first-date policies on older tract codes
+--   are gone, which would read -100%), so a percentage change says nothing
+--   about the county. policies_change (the difference) is kept, so the sums
+--   still reconcile. A measure with nothing on a
 --   county row is 0. So: the sum over ALL rows of policies_ref equals the policies
 --   in force on the reference date in transform 63 (placed plus not
 --   assigned), policies_first likewise on the first date, and claims_all and
@@ -139,9 +145,6 @@
 --   date; 6,971 claims and $139,214,922.96 paid, 3,634 claims and
 --   $104,249,984.92 since 2010. The county rows hold 132 of the first-date
 --   policies and 165 claims ($2,943,448.08), and no reference-date policies.
---   On a county row, policies_change_pct is arithmetic only (for example
---   -100% in Providence county when its 21 first-date policies on older tract
---   codes are gone) and should not be mapped.
 CREATE OR REPLACE TABLE lake.unit_flood_summary AS
 WITH dts AS (
   SELECT min(as_of_date) AS first_date,
@@ -217,7 +220,7 @@ SELECT u.unit_type, u.unit_id, u.unit_name, u.unit_kind, u.county_fips,
        coalesce(p.policies_sfha_ref, 0) AS policies_sfha_ref,
        coalesce(p.policies_first, 0) AS policies_first,
        coalesce(p.policies_ref, 0) - coalesce(p.policies_first, 0) AS policies_change,
-       CASE WHEN coalesce(p.policies_first, 0) > 0
+       CASE WHEN u.unit_type <> 'county_unassigned' AND coalesce(p.policies_first, 0) > 0
             THEN 100 * (coalesce(p.policies_ref, 0) - p.policies_first) / p.policies_first END AS policies_change_pct,
        CASE WHEN e.buildings_100 >= 50
             THEN 100 * coalesce(p.policies_sfha_ref, 0) / e.buildings_100 END AS policies_per_100_buildings_100,
