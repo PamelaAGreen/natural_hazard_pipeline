@@ -43,6 +43,10 @@
 --                         be fractional; a whole number only in the
 --                         'county_unassigned' rows. Every filed claim counts,
 --                         including those that paid nothing.
+--   paid_claims           the claims with more than $0 paid in total (the
+--                         three amounts added), weighted the same way, so
+--                         paid_claims <= claims. claims minus paid_claims is
+--                         the claims that paid nothing.
 --   paid_building         amountPaidOnBuildingClaim, weighted
 --   paid_contents         amountPaidOnContentsClaim, weighted
 --   paid_icc              amountPaidOnIncreasedCostOfComplianceClaim, weighted
@@ -67,7 +71,8 @@
 --   tract vintages. Latitude and longitude are rounded to 0.1 degree, so a
 --   claim cannot be placed from them, and the table is not geocoded.
 --   1,968 of the 7,038 claims (28%) have a total paid of 0 or null (1,882 have
---   null on all three amounts); they count as claims and add no dollars.
+--   null on all three amounts); they count in claims, not in paid_claims, and
+--   add no dollars.
 --   yearOfLoss is never null and always equals the year of dateOfLoss.
 --
 -- WHAT IT HELD AT DESIGN TIME (Rhode Island, 2026-12-24, 7,038 claims,
@@ -110,6 +115,7 @@ by_unit AS (
   SELECT u.unit_type, u.unit_id, u.unit_name, u.unit_kind, u.county_fips,
          p.year_of_loss,
          sum(p.weight ORDER BY p.id) AS claims,
+         sum(CASE WHEN p.paid_building + p.paid_contents + p.paid_icc > 0 THEN p.weight ELSE 0 END ORDER BY p.id) AS paid_claims,
          sum(p.paid_building * p.weight ORDER BY p.id) AS paid_building,
          sum(p.paid_contents * p.weight ORDER BY p.id) AS paid_contents,
          sum(p.paid_icc * p.weight ORDER BY p.id) AS paid_icc,
@@ -126,6 +132,7 @@ by_county AS (
          n.county_fips,
          n.year_of_loss,
          count(*)::DOUBLE AS claims,
+         count(*) FILTER (WHERE n.paid_building + n.paid_contents + n.paid_icc > 0)::DOUBLE AS paid_claims,
          sum(n.paid_building ORDER BY n.id) AS paid_building,
          sum(n.paid_contents ORDER BY n.id) AS paid_contents,
          sum(n.paid_icc ORDER BY n.id) AS paid_icc,
