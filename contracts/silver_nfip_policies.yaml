@@ -1,0 +1,26 @@
+# Contract for one table. Every line here is a promise the gate tests
+# nightly. If a promise stops being true on purpose, change it HERE.
+
+table: silver_nfip_policies
+description: OpenFEMA NFIP redacted policies (NfipPolicies v3) for the AOI's state, one row per policy TERM (weighted by policyCount, not one row per policy), every field as delivered, sorted by id; a table with no geometry, redacted to block group and NFIP community, with no county field.
+
+schema:                 # from DESCRIBE; only what downstream depends on
+  required_columns:
+    - {name: id, type: BIGINT}
+    - {name: policyEffectiveDate, type: TIMESTAMP}
+    - {name: policyTerminationDate, type: TIMESTAMP}
+    - {name: policyCount, type: BIGINT}                # the weight of each row; sum it, never count rows as policies
+    - {name: censusGeoid, type: VARCHAR}               # block group, 12 digits; null on about 0.3% of RI terms; county is its first 5 digits
+    - {name: nfipRatedCommunityNumber, type: VARCHAR}  # the NFIP community ID, the municipal key
+    - {name: totalBuildingInsuranceCoverage, type: BIGINT}   # building coverage amount, dollars
+
+# No geometry: or extent: sections: this table has no geometry column.
+
+freshness:
+  max_age_hours: 1800   # 75 days; FEMA refreshes the dataset monthly and a night that skips (lastDataSetRefresh unchanged) leaves the file unchanged, so the file is normally up to about a month old; 75 days catches a pipeline that has stopped or missed two refreshes
+
+volume:
+  min_rows: 169490      # about 80% of today's 211,862 RI policy terms, the "something upstream broke" floor
+
+on_violation: quarantine   # quarantine | halt — both stop the run;
+                           # no row-level checks apply here, so nothing is copied to data/quarantine/
