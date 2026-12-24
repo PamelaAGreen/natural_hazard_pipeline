@@ -19,3 +19,4 @@ scripts/02_optimize_silver.sh --force --if-changed tiger_counties
 scripts/02_optimize_silver.sh --force --if-changed usgs_gauge_locations
 scripts/02_optimize_silver.sh --force --if-changed usgs_gauge_daily
 scripts/02_optimize_silver.sh --force --if-changed usgs_wbd_huc12
+scripts/02_optimize_silver.sh --force --if-changed nfip_claims
