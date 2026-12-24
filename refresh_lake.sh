@@ -8,6 +8,7 @@
 #   scripts/03_build_datalake.sh refresh silver_usace_nsi_structures
 #   scripts/03_build_datalake.sh refresh silver_usa_structures
 #   scripts/03_build_datalake.sh refresh silver_census_cb_counties
+#   scripts/03_build_datalake.sh refresh silver_census_cb_cousub
 set -e
 cd "$(dirname "$0")"
 
