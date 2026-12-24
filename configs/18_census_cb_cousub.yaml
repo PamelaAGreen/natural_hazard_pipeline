@@ -58,6 +58,15 @@ notes: >
   STATEFP, COUNTYFP, COUSUBFP, COUSUBNS, GEOIDFQ, GEOID, NAME, NAMELSAD,
   STUSPS, NAMELSADCO, STATE_NAME, LSAD, ALAND, AWATER. One row per county
   subdivision in the AOI counties.
+  Silver (2026-12-24): by hand, scripts/02_optimize_silver.sh --force
+  --if-changed census_cb_cousub (not in the nightly). Transformed from
+  EPSG:4269 to 4326, geometry_bbox (float32, in 4269) dropped and replaced by a
+  4326 bbox, bronze keeps it. Polygon repair applied: 0 invalid in bronze, all
+  39 rows are MULTIPOLYGON in silver (bronze had 35 POLYGON, 4 MULTIPOLYGON).
+  No same-ID merge, no renames. Hilbert sort over the AOI, zstd, one row
+  group. 39 rows in both; 39,607 bytes vs 52,689 bronze. The 0.1 x 0.1 degree
+  window returns 5 subdivisions from both (about 0.002 s vs 0.028 s, too small
+  a layer for the timing to mean much).
   Rebuild by hand: run the command above. For a newer vintage, change the year
   in the url and the layer name together (cb_YYYY_us_cousub_500k, GENZ YYYY),
   check the newest year with a request to
