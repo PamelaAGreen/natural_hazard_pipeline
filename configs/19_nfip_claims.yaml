@@ -1,0 +1,78 @@
+name: nfip_claims
+description: OpenFEMA NFIP redacted flood insurance claims (NfipClaims v3) for the AOI's state, one row per claim, every field as delivered; a table, no geometry.
+
+tool: duckdb
+
+source:
+  url: https://www.fema.gov/api/open/v3/NfipClaims
+  metadata_url: https://www.fema.gov/api/open/v1/OpenFemaDataSets   # the dataset's own last-refresh date, read before every run
+  dataset: NfipClaims      # also the JSON key that holds the records
+  version: 3
+  page_size: 10000         # per request; the API accepted far more in a 2026-12-24 test, 10,000 is the size I recall from the OpenFEMA docs
+  page_pause_seconds: 2    # pause between pages; the server is shared, so be polite
+  order_by: id ASC         # stable paging order (unique record id)
+
+filter:
+  bbox: none
+  where: "state eq '{state_abbr}'"   # OData, on the server; {state_abbr} comes from configs/_aoi.yaml
+
+output:
+  dir: data/bronze
+  file: bronze_nfip_claims.parquet
+  format: parquet   # a table, no geometry
+
+crs:
+  storage: none
+  native: none
+
+notes: >
+  Nightly, and cheap when nothing changed. Run by hand with:
+  scripts/01_ingest_bronze.sh nfip_claims
+  Source: OpenFEMA, NFIP Redacted Claims v3 (FEMA Federal Insurance
+  Directorate). The v2 name (FimaNfipClaims) is gone; its endpoint returns
+  404. Refreshed monthly (accrualPeriodicity R/P1M); when this was added the
+  dataset's lastDataSetRefresh was 2026-11-16 and it held 2,731,064 records
+  nationally, 7,038 for RI, loss dates 1978-01-01 to 2026-09-28.
+  Nightly skip: before downloading, the run reads lastDataSetRefresh from the
+  OpenFEMA metadata (metadata_url) and compares it with the value it recorded
+  at the last landing, in data/bronze/bronze_nfip_claims.source_refresh. Same
+  value: nothing is downloaded, bronze is kept, and the log says "skipped".
+  Different or no record: full download. It is recorded only after bronze has
+  been replaced. lastRefresh is not used: it is the metadata store's own
+  date and was identical for NfipClaims and NfipPolicies.
+  Paged by id ranges, as config 16 does: each request asks for
+  (filter.where) and id > last id seen, ordered by id, page_size rows, with
+  page_pause_seconds between requests, through the shared curl retry and
+  --max-time cap. The API's own count (a $top=1 request with $inlinecount) is
+  read first, and the run fails, leaving bronze untouched, if the landed rows
+  differ from it or if FEMA refreshed the dataset during the download.
+  Keep every field as delivered (84 as of v3). Dates arrive as ISO strings
+  and are stored as TIMESTAMP (UTC); the four integer columns DuckDB reads as
+  HUGEINT (elevationDifference, waterDepth, exteriorWaterDepth,
+  interiorWaterDepth) are stored as BIGINT. Nothing else is changed.
+  REDACTED: no addresses and no policy holder. Geography is block group
+  (censusGeoid, 12 digits), county (countyCode), ZIP and NFIP community
+  (nfipRatedCommunityNumber, nfipCommunityNumberCurrent, nfipCommunityName).
+  Latitude and longitude are rounded to 0.1 degree (50 distinct points for
+  RI), so they cannot place a claim. reportedCity is "Currently Unavailable"
+  on every record. Do not geocode from this table.
+  Quality findings for RI (2026-12-24, 7,038 claims): censusGeoid is null on
+  165 (2.3%, mostly before 2000); countyCode is null on 66, and one geoid
+  (a New Hampshire block group) disagrees with its countyCode; reportedZipCode
+  is blank on 161; 49 claims (0.7%) carry community IDs from other states and
+  no community name; 6,806 of the 6,873 non-null geoids (99.0%) match the
+  2020 tracts in the lake and the rest are likely older tract vintages;
+  floodEvent is null on 43%.
+  causeOfDamage and floodEvent are kept for the later split between storm
+  surge and freshwater flooding; they are coded or free text and not
+  interpreted here.
+  First run (2026-12-24, Rhode Island): 7,038 rows, matching OpenFEMA's own
+  count; 7,038 distinct ids; 84 columns (7 TIMESTAMP, none HUGEINT);
+  333,774 bytes; one request of 7,038 records (the page size is 10,000);
+  lastDataSetRefresh 2026-11-16T19:24:11.425Z, recorded in the .source_refresh
+  file; 19 s from start to finish. A second run straight after read the same
+  refresh date, downloaded nothing, kept the bronze file as it was and logged
+  "skipped" (0.3 s).
+  Rebuild by hand: run the command above. To force a download, delete
+  data/bronze/bronze_nfip_claims.source_refresh. The state comes from
+  state_abbr in configs/_aoi.yaml, so this works for any state.

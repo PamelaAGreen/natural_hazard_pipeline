@@ -159,8 +159,9 @@ aoi_counties() {
 # {county_fips3} ('001','003',...) in a config value with the codes in
 # _aoi.yaml. A {token} left over is an error.
 expand_aoi_tokens() {
-  local text="$1" state fips list5="" list3=""
+  local text="$1" state abbr fips list5="" list3=""
   state=$(aoi_value state_fips | tr -d '"')
+  abbr=$(aoi_value state_abbr | tr -d '"')
   for fips in $(aoi_counties); do
     [[ "$fips" =~ ^[0-9]{5}$ ]] || die "$AOI_FILE: county_fips entry '$fips' is not 5 digits"
     list5+="${list5:+,}'${fips}'"
@@ -168,7 +169,9 @@ expand_aoi_tokens() {
   done
   [[ "$text" != *"{state_fips}"* || -n "$state" ]] || die "$AOI_FILE has no state_fips"
   [[ "$text" != *"{county_fips"* || -n "$list5" ]] || die "$AOI_FILE has no county_fips"
+  [[ "$text" != *"{state_abbr}"* || -n "$abbr" ]] || die "$AOI_FILE has no state_abbr"
   text=${text//\{state_fips\}/$state}
+  text=${text//\{state_abbr\}/$abbr}
   text=${text//\{county_fips3\}/$list3}
   text=${text//\{county_fips\}/$list5}
   if [[ "$text" =~ \{[A-Za-z_0-9]+\} ]]; then
@@ -737,6 +740,96 @@ land_arcgis_paged() {
   finish_vector "$layer" "$cfg" "$tmp" "$out" "${pages[@]}" "${parts[@]}"
 }
 
+# The dataset's lastDataSetRefresh from OpenFEMA's metadata (exactly one record)
+openfema_refresh() {
+  local json
+  json=$("${CURL[@]}" -G "$1" --data-urlencode "\$filter=name eq '$2' and version eq $3" \
+    --data-urlencode '$select=name,version,lastDataSetRefresh')
+  jq -er '.OpenFemaDataSets | if length == 1 then .[0].lastDataSetRefresh else error("not one record") end' <<<"$json" \
+    || die "OpenFEMA metadata did not give exactly one record for $2 v$3"
+}
+
+# 19: OpenFEMA API, paged by id ranges like land_arcgis_paged. Skipped when
+# the dataset's lastDataSetRefresh equals the value recorded at the last landing.
+land_openfema_paged() {
+  local layer="$1" cfg="$2" url meta_url dataset version page_size pause order_by idf where
+  local out tmp seen refresh before again expected got page count last=0 newest n=0 list cols
+  local pages=()
+  url=$(cfg_require "$cfg" source url)
+  meta_url=$(cfg_require "$cfg" source metadata_url)
+  dataset=$(cfg_require "$cfg" source dataset)
+  version=$(cfg_require "$cfg" source version)
+  [[ "$version" =~ ^[0-9]+$ ]] || die "$cfg: source.version '$version' is not a number"
+  page_size=$(cfg_require "$cfg" source page_size)
+  [[ "$page_size" =~ ^[1-9][0-9]*$ ]] || die "$cfg: source.page_size '$page_size' is not a positive integer"
+  pause=$(cfg_require "$cfg" source page_pause_seconds)
+  [[ "$pause" =~ ^[0-9]+$ ]] || die "$cfg: source.page_pause_seconds '$pause' is not a whole number"
+  order_by=$(cfg_require "$cfg" source order_by)
+  [[ "$order_by" =~ ^([A-Za-z_][A-Za-z_0-9]*)\ ASC$ ]] \
+    || die "$cfg: source.order_by '$order_by' must be '<id field> ASC' to page by id ranges"
+  idf="${BASH_REMATCH[1]}"
+  [[ "$(cfg_value "$cfg" filter bbox)" == "none" ]] || die "$cfg: this method filters by filter.where, so filter.bbox must be 'none'"
+  where=$(expand_aoi_tokens "$(cfg_require "$cfg" filter where)")
+  out=$(bronze_path "$cfg"); tmp=$(tmp_path "$out")
+  seen="${out%.parquet}.source_refresh"
+
+  # Nightly skip: has FEMA refreshed the dataset since the last landing?
+  refresh=$(openfema_refresh "$meta_url" "$dataset" "$version")
+  before=$(cat "$seen" 2>/dev/null || true)
+  if [[ -f "$out" && "$before" == "$refresh" ]]; then
+    echo "Skipped: FEMA last refreshed ${dataset} on ${refresh}, the same as the last landing. Bronze kept; nothing downloaded."
+    echo "$(date '+%Y-%m-%d %H:%M:%S')  ${layer}  skipped  source_refresh=${refresh}  config=${cfg}" | tee -a "$LOG_FILE"
+    CURRENT_LAYER=""
+    return 0
+  fi
+  echo "Landing: FEMA last refreshed ${dataset} on ${refresh} (last landing: ${before:-none})"
+
+  # The API's own count, to prove paging got everything
+  expected=$("${CURL[@]}" -G "$url" --data-urlencode "\$filter=${where}" --data-urlencode '$top=1' \
+    --data-urlencode "\$select=${idf}" --data-urlencode '$inlinecount=allpages' | jq -r '.metadata.count')
+  [[ "$expected" =~ ^[0-9]+$ && "$expected" -gt 0 ]] || die "OpenFEMA gave no count for: ${where} (got '${expected}')"
+  echo "OpenFEMA reports ${expected} records for: ${where}"
+
+  claim_temp "$tmp"
+  while :; do
+    n=$((n + 1))
+    page=$(printf '%s/%s_page_%04d.json' "$TMP_DIR" "$layer" "$n")
+    claim_temp "$page"
+    "${CURL[@]}" -G -o "$page" "$url" \
+      --data-urlencode "\$filter=(${where}) and ${idf} gt ${last}" \
+      --data-urlencode "\$orderby=${idf} asc" \
+      --data-urlencode "\$top=${page_size}"
+    jq -e --arg d "$dataset" 'has($d)' "$page" > /dev/null || { show_head "$page"; die "page ${n}: no ${dataset} records in the response"; }
+    count=$(jq --arg d "$dataset" '.[$d] | length' "$page")
+    if [[ "$count" -eq 0 ]]; then rm -f "$page"; break; fi
+    newest=$(jq -r --arg d "$dataset" --arg f "$idf" '[.[$d][][$f]] | max' "$page")
+    [[ "$newest" =~ ^[0-9]+$ && "$newest" -gt "$last" ]] || die "page ${n}: ${idf} did not advance past ${last} (got '${newest}')"
+    pages+=("$page"); last="$newest"
+    echo "Page ${n}: ${count} records, ${idf} up to ${last}"
+    [[ "$count" -ge "$page_size" ]] || break    # a short page is the last one
+    sleep "$pause"
+  done
+  [[ ${#pages[@]} -gt 0 ]] || die "OpenFEMA returned no records for: ${where}"
+
+  # One read over every page, so the types are inferred from all rows. Dates
+  # become TIMESTAMP; HUGEINT (DuckDB's guess for some integers, written to
+  # Parquet as DOUBLE) is cast to BIGINT. Nothing else changes.
+  list=$(printf "'%s'," "${pages[@]}"); list="[${list%,}]"
+  local src="SELECT r.* FROM (SELECT unnest(${dataset}) AS r FROM read_json(${list}, maximum_object_size=1000000000, sample_size=-1))"
+  cols=$(duckdb -noheader -list -c "SELECT string_agg(CASE WHEN column_type = 'HUGEINT'
+      THEN 'CAST(\"' || column_name || '\" AS BIGINT) AS \"' || column_name || '\"'
+      ELSE '\"' || column_name || '\"' END, ', ') FROM (DESCRIBE ${src});")
+  duckdb -c "COPY (SELECT ${cols} FROM (${src}) ORDER BY ${idf}) TO '${tmp}' (FORMAT parquet, COMPRESSION zstd);"
+  got=$(count_rows "$tmp")
+  [[ "$got" == "$expected" ]] || die "landed $got rows but OpenFEMA reports $expected; bronze file left untouched"
+  again=$(openfema_refresh "$meta_url" "$dataset" "$version")
+  [[ "$again" == "$refresh" ]] || die "FEMA refreshed ${dataset} during the download (${refresh} -> ${again}); bronze file left untouched. Run again."
+
+  LOG_NOTE="source_refresh=${refresh}"
+  finish_vector "$layer" "$cfg" "$tmp" "$out" "${pages[@]}"
+  printf '%s\n' "$refresh" > "$seen"     # recorded only after bronze was replaced
+}
+
 # 14: CONUS ZIP downloaded first (the .tif inside is deflated, so it
 # can't be windowed remotely), windowed to the AOI as a COG, then the
 # four-item run checklist from the config notes
@@ -811,6 +904,7 @@ method_for() {
     usa_structures)        echo "land_arcgis_paged|ArcGIS REST query, state where, paged by OBJECTID ranges" ;;
     census_cb_counties)    echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;
     census_cb_cousub)      echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;
+    nfip_claims)           echo "land_openfema_paged|OpenFEMA API, paged by id, skipped when FEMA's refresh date is unchanged" ;;
     *)                    echo "" ;;
   esac
 }

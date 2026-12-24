@@ -3,6 +3,7 @@
 
 name: rhode_island
 state_fips: "44"
+state_abbr: "RI"          # state abbreviation, for sources that filter by it (OpenFEMA)
 county_fips: ["44001", "44003", "44005", "44007", "44009"]
 crs: EPSG:4326
 
