@@ -62,13 +62,15 @@
 --   Phantom or not, every point is kept.
 --   A NULL fema_zone has TWO meanings, and this table does not tell them
 --   apart:
---     1. The point is outside Rhode Island. The AOI is a bounding rectangle
---        that clips parts of Connecticut and Massachusetts into NSI, but
---        FEMA is downloaded only for the AOI counties (state 44). At design
---        time 138,977 of the 138,987 NULLs were in CT (planning regions
---        09150, 09180) or MA (25005, 25021, 25027), by NSI cbfips.
---     2. The point is in Rhode Island but in no FEMA polygon: 10 points at
---        design time (1 in county 44001, 9 in 44007).
+--     1. The point is outside the AOI counties. The AOI is a bounding
+--        rectangle that can clip neighbouring counties and states into NSI,
+--        but FEMA is downloaded only for the AOI counties
+--        (configs/_aoi.yaml). In the Rhode Island example, 138,977 of the
+--        138,987 NULLs at design time were in Connecticut (planning regions
+--        09150, 09180) or Massachusetts (25005, 25021, 25027), by NSI cbfips.
+--     2. The point is in an AOI county but in no FEMA polygon: 10 points at
+--        design time in the Rhode Island example (1 in county 44001, 9 in
+--        44007).
 --   Checked in dev before promotion: no point fell in two or more polygons,
 --   so the ranking rule has not yet decided a case. Against NSI's own
 --   firmzone, 361,521 of the 361,820 comparable points agree (99.92%); all
@@ -89,17 +91,20 @@
 --   polygons at design time, so the chosen polygon is the only one.
 --
 -- in_aoi (design, verbatim): true when the structure's county (the first 5
---   digits of cbfips) is one of the county_fips in configs/_aoi.yaml (44001,
---   44003, 44005, 44007, 44009), false otherwise. THE CODES ARE COPIED BY
---   HAND from _aoi.yaml, as with measure_crs: SQL cannot read the YAML. If
---   the AOI counties ever change, change the list in this file too.
+--   digits of cbfips) is one of the AOI counties, false otherwise. The AOI
+--   counties are read from lake.silver_tiger_counties, which config 06 fills
+--   with exactly the county_fips in configs/_aoi.yaml and the nightly run
+--   refreshes, so nothing is typed here and the table follows the AOI. (The
+--   county codes in that table are GEOID.) For the Rhode Island example they
+--   are 44001, 44003, 44005, 44007 and 44009.
 --   NSI's AOI is a bounding rectangle, so it also holds structures in
---   Connecticut and Massachusetts; in_aoi marks them. At design time: 361,817
+--   neighbouring counties and states (in the Rhode Island example,
+--   Connecticut and Massachusetts); in_aoi marks them. At design time: 361,817
 --   structures true ($173.39B val_struct), 139,027 false ($68.02B), of
 --   241.41B in all 500,844 rows. cbfips is a 15-character string with no
 --   NULLs, so the first 5 characters are always the county code.
 --   in_aoi false does not guarantee a NULL fema_zone: 50 out-of-state
---   structures near the border fall inside a Rhode Island FEMA polygon and
+--   structures near the border fall inside a FEMA polygon of an AOI county and
 --   have a zone. in_aoi true with a NULL fema_zone is the 10 genuine gaps.
 --
 -- HUC12 (design, verbatim): the watershed comes from the HUC12 polygon the NSI
@@ -214,7 +219,7 @@ SELECT n.fd_id,
                  ('0.2 PCT ANNUAL CHANCE FLOOD HAZARD', 'AREA WITH REDUCED FLOOD RISK DUE TO LEVEE')
                  THEN '0.2 PCT'
             ELSE 'OUTSIDE' END AS flood_band,
-       coalesce(left(n.cbfips, 5) IN ('44001', '44003', '44005', '44007', '44009'), false) AS in_aoi,
+       coalesce(left(n.cbfips, 5) IN (SELECT GEOID FROM lake.silver_tiger_counties), false) AS in_aoi,
        hz.huc12,
        n.pop2amu65, n.pop2amo65, n.pop2pmu65, n.pop2pmo65,
        n.geometry
