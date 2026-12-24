@@ -31,6 +31,16 @@
 --                   "People at night in ..."
 --   people_o65_*    people at night, 65 and over. "People 65 and over at night
 --                   in ..."
+--   TOTALS AND SHARES (added for the map, so no rule is computed in the
+--   browser). buildings_all, people_all and value_all are the town's totals
+--   over ALL bands, OUTSIDE included (the same measures as above). For
+--   buildings, people and value there are nine shares, in percent (0 to 100):
+--   <measure>_100_share, <measure>_add500_share and <measure>_500_share =
+--   100 x the band's amount / the town's total (buildings_all, people_all,
+--   value_all). NULL when the total is 0, and on the county rows. Map labels:
+--   "Share of the town's buildings (people, structure value) in the ... zone".
+--   They let a small town and a large one be compared: a count follows the
+--   size of the town, a share does not.
 --   Caveats: value is the NSI structure value of buildings matched to an NSI
 --   point, so unmatched buildings add nothing. People are NSI night-time
 --   (2 a.m.) estimates for the structure, not a count of residents. A building
@@ -49,9 +59,13 @@
 --   policies_first      policies in force on first_date
 --   policies_change     policies_ref - policies_first
 --   policies_change_pct 100 x policies_change / policies_first; NULL when
---                       policies_first is 0, and NULL on the county rows (see
---                       NOT-ASSIGNED ROWS). Map label: "Change in policies in
---                       force, first date to reference date"
+--                       policies_first is under 50 (a percentage on a handful
+--                       of policies swings too far: Hopkinton goes from 1 to
+--                       17 policies, +1,585%, and Central Falls from 15 to 59,
+--                       +293%), and NULL on the county rows (see NOT-ASSIGNED
+--                       ROWS). policies_change and the counts are always
+--                       carried. Map label: "Change in policies in force,
+--                       first date to reference date"
 --   Caveats: the first date may be low by up to about 1% (long terms written
 --   before the data starts, see transform 63). The weights are fixed on
 --   today's structures, so a town's change is its tracts' change. In force
@@ -101,6 +115,11 @@
 --   top_year, top_year_paid   the year with the largest paid_total, and the
 --                             dollars paid in it (the earliest year wins a
 --                             tie). "Largest year of paid claims"
+--   paid_since_per_building   paid_since / buildings_all: dollars paid since
+--                             since_year per building in the town (all
+--                             buildings, not only those in a flood zone);
+--                             NULL when the town has no buildings and on the
+--                             county rows. "Paid since 2010, per building"
 --   Caveats: one event can dominate a town (Warwick: 2010 is 67% of all
 --   dollars paid); claims count every filed claim, including the 28% that
 --   paid nothing (transform 62 has paid_claims for that); the all-years total
@@ -145,6 +164,14 @@
 --   date; 6,971 claims and $139,214,922.96 paid, 3,634 claims and
 --   $104,249,984.92 since 2010. The county rows hold 132 of the first-date
 --   policies and 165 claims ($2,943,448.08), and no reference-date policies.
+--   Totals and shares (towns only): buildings_all sums to 397,288 (every
+--   building of lake.buildings), people_all to 1,121,269 and value_all to
+--   $170,989,953,804, each equal to transform 61 over all bands; the nine
+--   shares equal an independent recomputation from 61, 500-year share of
+--   buildings runs from 0.1% to 54.0% (Barrington). policies_change_pct is NULL
+--   for the 10 towns with under 50 policies on the first date (Hopkinton 1,
+--   Foster 6, West Greenwich 8, Central Falls 15, Exeter 22, Scituate 27,
+--   Glocester 29 and three more), and runs from -67% to +31% for the other 29.
 CREATE OR REPLACE TABLE lake.unit_flood_summary AS
 WITH dts AS (
   SELECT min(as_of_date) AS first_date,
@@ -162,7 +189,10 @@ expo AS (
          coalesce(sum(pop_night_u65 + pop_night_o65 ORDER BY flood_band) FILTER (WHERE flood_band = 'SFHA'), 0) AS people_100,
          coalesce(sum(pop_night_u65 + pop_night_o65 ORDER BY flood_band) FILTER (WHERE flood_band = '0.2 PCT'), 0) AS people_add500,
          coalesce(sum(pop_night_o65 ORDER BY flood_band) FILTER (WHERE flood_band = 'SFHA'), 0) AS people_o65_100,
-         coalesce(sum(pop_night_o65 ORDER BY flood_band) FILTER (WHERE flood_band = '0.2 PCT'), 0) AS people_o65_add500
+         coalesce(sum(pop_night_o65 ORDER BY flood_band) FILTER (WHERE flood_band = '0.2 PCT'), 0) AS people_o65_add500,
+         coalesce(sum(buildings ORDER BY flood_band), 0) AS buildings_all,
+         coalesce(sum(pop_night_u65 + pop_night_o65 ORDER BY flood_band), 0) AS people_all,
+         coalesce(sum(val_struct ORDER BY flood_band), 0) AS value_all
   FROM lake.unit_flood_exposure
   GROUP BY unit_type, unit_id
 ),
@@ -213,6 +243,16 @@ SELECT u.unit_type, u.unit_id, u.unit_name, u.unit_kind, u.county_fips,
        e.value_100, e.value_add500, e.value_100 + e.value_add500 AS value_500,
        e.people_100, e.people_add500, e.people_100 + e.people_add500 AS people_500,
        e.people_o65_100, e.people_o65_add500, e.people_o65_100 + e.people_o65_add500 AS people_o65_500,
+       e.buildings_all, e.people_all, e.value_all,
+       100 * e.buildings_100 / nullif(e.buildings_all, 0) AS buildings_100_share,
+       100 * e.buildings_add500 / nullif(e.buildings_all, 0) AS buildings_add500_share,
+       100 * (e.buildings_100 + e.buildings_add500) / nullif(e.buildings_all, 0) AS buildings_500_share,
+       100 * e.people_100 / nullif(e.people_all, 0) AS people_100_share,
+       100 * e.people_add500 / nullif(e.people_all, 0) AS people_add500_share,
+       100 * (e.people_100 + e.people_add500) / nullif(e.people_all, 0) AS people_500_share,
+       100 * e.value_100 / nullif(e.value_all, 0) AS value_100_share,
+       100 * e.value_add500 / nullif(e.value_all, 0) AS value_add500_share,
+       100 * (e.value_100 + e.value_add500) / nullif(e.value_all, 0) AS value_500_share,
        (SELECT ref_date FROM dts) AS ref_date,
        (SELECT first_date FROM dts) AS first_date,
        year((SELECT first_date FROM dts)) AS since_year,
@@ -220,7 +260,7 @@ SELECT u.unit_type, u.unit_id, u.unit_name, u.unit_kind, u.county_fips,
        coalesce(p.policies_sfha_ref, 0) AS policies_sfha_ref,
        coalesce(p.policies_first, 0) AS policies_first,
        coalesce(p.policies_ref, 0) - coalesce(p.policies_first, 0) AS policies_change,
-       CASE WHEN u.unit_type <> 'county_unassigned' AND coalesce(p.policies_first, 0) > 0
+       CASE WHEN u.unit_type <> 'county_unassigned' AND coalesce(p.policies_first, 0) >= 50
             THEN 100 * (coalesce(p.policies_ref, 0) - p.policies_first) / p.policies_first END AS policies_change_pct,
        CASE WHEN e.buildings_100 >= 50
             THEN 100 * coalesce(p.policies_sfha_ref, 0) / e.buildings_100 END AS policies_per_100_buildings_100,
@@ -228,6 +268,7 @@ SELECT u.unit_type, u.unit_id, u.unit_name, u.unit_kind, u.county_fips,
        coalesce(c.paid_all, 0) AS paid_all,
        coalesce(c.claims_since, 0) AS claims_since,
        coalesce(c.paid_since, 0) AS paid_since,
+       CASE WHEN e.buildings_all > 0 THEN coalesce(c.paid_since, 0) / e.buildings_all END AS paid_since_per_building,
        t.top_year, t.top_year_paid,
        u.geometry
 FROM units u
