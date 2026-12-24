@@ -12,8 +12,10 @@
 #   name       layer id, used in logs
 #   source     lake table, read by name
 #   filter     SQL WHERE clause, or none for all rows
-#   columns    plain column names, or {name, round: 0} to round a dollar
-#              value to whole dollars. Nothing is derived. For a tiled
+#   columns    plain column names, or {name, round: 0} to round to a whole
+#              number (whole dollars) or {name, round: 1} to round to one
+#              decimal place (shares and percentages). Nothing is
+#              derived. For a tiled
 #              layer the export casts every integer, decimal and rounded
 #              column to DOUBLE, because tippecanoe reads FlatGeobuf
 #              integers as strings; in the JSON layer they stay integers.
@@ -158,10 +160,95 @@ layers:
     layer: aoi_outline
     card: AOI outline
 
+  # The towns: the coloured areas of the map. Towns only; the county rows of
+  # the summary have no shape and go to unit_not_assigned below. Every rule
+  # (the bands, the shares, the under-50 rules for the ratio and the change)
+  # is in transform/64_unit_flood_summary.sql.
+  - name: towns
+    source: lake.unit_flood_summary
+    filter: "unit_type = 'county_subdivision'"
+    columns:
+      - unit_id
+      - unit_name
+      - unit_kind
+      - {name: buildings_100, round: 0}
+      - {name: buildings_add500, round: 0}
+      - {name: buildings_500, round: 0}
+      - {name: res_buildings_100, round: 0}
+      - {name: res_buildings_add500, round: 0}
+      - {name: res_buildings_500, round: 0}
+      - {name: value_100, round: 0}
+      - {name: value_add500, round: 0}
+      - {name: value_500, round: 0}
+      - {name: people_100, round: 0}
+      - {name: people_add500, round: 0}
+      - {name: people_500, round: 0}
+      - {name: people_o65_100, round: 0}
+      - {name: people_o65_add500, round: 0}
+      - {name: people_o65_500, round: 0}
+      - {name: buildings_all, round: 0}
+      - {name: people_all, round: 0}
+      - {name: value_all, round: 0}
+      - {name: buildings_100_share, round: 1}
+      - {name: buildings_add500_share, round: 1}
+      - {name: buildings_500_share, round: 1}
+      - {name: people_100_share, round: 1}
+      - {name: people_add500_share, round: 1}
+      - {name: people_500_share, round: 1}
+      - {name: value_100_share, round: 1}
+      - {name: value_add500_share, round: 1}
+      - {name: value_500_share, round: 1}
+      - {name: policies_ref, round: 0}
+      - {name: policies_sfha_ref, round: 0}
+      - {name: policies_first, round: 0}
+      - {name: policies_change, round: 0}
+      - {name: policies_change_pct, round: 1}
+      - {name: policies_per_100_buildings_100, round: 1}
+      - {name: claims_all, round: 0}
+      - {name: paid_all, round: 0}
+      - {name: claims_since, round: 0}
+      - {name: paid_since, round: 0}
+      - {name: paid_since_per_building, round: 0}
+      - top_year
+      - {name: top_year_paid, round: 0}
+    output:
+      format: pmtiles
+      path: web/data/towns.pmtiles
+    layer: towns
+    card: Town polygons
+
+  # The county rows of the summary: claims and policies that could be placed
+  # in a county but not in a town. No geometry, so a JSON table. The three
+  # date columns (ref_date, first_date, since_year) are the same on every
+  # row and label the policy and claims windows of the whole map.
+  - name: unit_not_assigned
+    source: lake.unit_flood_summary
+    filter: "unit_type = 'county_unassigned'"
+    columns:
+      - unit_id
+      - unit_name
+      - {name: policies_first, round: 0}
+      - {name: policies_ref, round: 0}
+      - {name: claims_all, round: 0}
+      - {name: paid_all, round: 0}
+      - {name: claims_since, round: 0}
+      - {name: paid_since, round: 0}
+      - ref_date
+      - first_date
+      - since_year
+    output:
+      format: json
+      path: web/data/unit_not_assigned.json
+    layer: none        # JSON table, no geometry, not tiled
+    card: none
+
 notes: >
   Row counts at design time: huc12 76, huc12_occupancy 387, flood_zones 7,187,
   gauges 506 (475 ST, 4 ST-TS, 27 OC-CO), structures 360,549, buildings
-  397,288, aoi_outline 1.
+  397,288, aoi_outline 1, towns 39, unit_not_assigned 5. The map uses towns,
+  flood_zones, structures, buildings, aoi_outline and unit_not_assigned; the
+  huc12, huc12_occupancy and gauges entries stay so a gauge or subbasin map
+  can be rebuilt from them, but their files are no longer in web/data/.
   The dollar columns are USACE modeled estimates (val_struct, val_cont), not
   assessed or market values; rounding to whole dollars only shortens the text.
   Every column name was checked against DESCRIBE of the lake table.

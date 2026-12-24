@@ -32,8 +32,10 @@
 #
 # Integer columns: tippecanoe reads integer columns from FlatGeobuf as
 # strings ("42", not 42). For PMTiles layers every integer and decimal
-# column is cast to DOUBLE, so tiles carry numbers; a rounded dollar value
-# is round(x)::DOUBLE, a whole number. The JSON export keeps integers.
+# column is cast to DOUBLE, so tiles carry numbers; a column with round: 0
+# is round(x)::DOUBLE, a whole number, and one with round: 1 is
+# round(x, 1)::DOUBLE, one decimal place (shares, percentages), in tiles and
+# in JSON. The JSON export keeps integers, and round: 0 gives BIGINT there.
 #
 # Usage (run from the repo root, with mgis active so duckdb and tippecanoe
 # are on your PATH):
@@ -103,8 +105,11 @@ card_settings() {
     "AOI outline")
       MIN_ZOOM=6; MAX_ZOOM=14; TARGET_BYTES=1048576; TARGET_LABEL="1 MB"
       CARD_FLAGS="--no-line-simplification --no-tiny-polygon-reduction" ;;
+    "Town polygons")
+      MIN_ZOOM=7; MAX_ZOOM=12; TARGET_BYTES=1048576; TARGET_LABEL="1 MB"
+      CARD_FLAGS="--detect-shared-borders --simplify-only-low-zooms --no-tiny-polygon-reduction" ;;
     *)
-      echo "No tippecanoe settings for card section '$1'. Sections: HUC12 polygons, FEMA flood-zone polygons, Gauge points, Structure points, Building outlines, AOI outline." >&2
+      echo "No tippecanoe settings for card section '$1'. Sections: HUC12 polygons, FEMA flood-zone polygons, Gauge points, Structure points, Building outlines, AOI outline, Town polygons." >&2
       exit 1 ;;
   esac
 }
@@ -280,8 +285,10 @@ while IFS='|' read -r col rnd; do
   ctype=$(printf '%s\n' "$TYPES" | awk -v c="$col" '$1 == c { print $2; exit }')
   [[ -n "$ctype" ]] || { echo "$LAYER: column $col is not in $SOURCE" >&2; exit 1; }
   if [[ "$rnd" != "-" ]]; then
-    [[ "$rnd" == "0" ]] || { echo "$LAYER: $col: only round: 0 (whole dollars) is supported, got $rnd" >&2; exit 1; }
-    if [[ "$FORMAT" == "pmtiles" ]]; then expr="round(\"$col\")::DOUBLE"; else expr="round(\"$col\")::BIGINT"; fi
+    [[ "$rnd" == "0" || "$rnd" == "1" ]] || { echo "$LAYER: $col: only round: 0 (whole numbers) or round: 1 (one decimal place) is supported, got $rnd" >&2; exit 1; }
+    if [[ "$rnd" == "1" ]]; then expr="round(\"$col\", 1)::DOUBLE"
+    elif [[ "$FORMAT" == "pmtiles" ]]; then expr="round(\"$col\")::DOUBLE"
+    else expr="round(\"$col\")::BIGINT"; fi
   elif [[ "$FORMAT" == "pmtiles" ]]; then
     case "$ctype" in
       TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT|UTINYINT|USMALLINT|UINTEGER|UBIGINT|UHUGEINT|DECIMAL*) expr="\"$col\"::DOUBLE" ;;

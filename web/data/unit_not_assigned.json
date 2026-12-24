@@ -1,0 +1,7 @@
+[
+	{"unit_id":"44001","unit_name":"Bristol, not assigned to a town","policies_first":0,"policies_ref":0,"claims_all":7,"paid_all":9926,"claims_since":0,"paid_since":0,"ref_date":"2026-09-30","first_date":"2010-12-31","since_year":2010},
+	{"unit_id":"44003","unit_name":"Kent, not assigned to a town","policies_first":0,"policies_ref":0,"claims_all":8,"paid_all":15863,"claims_since":1,"paid_since":0,"ref_date":"2026-09-30","first_date":"2010-12-31","since_year":2010},
+	{"unit_id":"44005","unit_name":"Newport, not assigned to a town","policies_first":88,"policies_ref":0,"claims_all":28,"paid_all":190505,"claims_since":8,"paid_since":75557,"ref_date":"2026-09-30","first_date":"2010-12-31","since_year":2010},
+	{"unit_id":"44007","unit_name":"Providence, not assigned to a town","policies_first":21,"policies_ref":0,"claims_all":59,"paid_all":1851628,"claims_since":10,"paid_since":329452,"ref_date":"2026-09-30","first_date":"2010-12-31","since_year":2010},
+	{"unit_id":"44009","unit_name":"Washington, not assigned to a town","policies_first":23,"policies_ref":0,"claims_all":63,"paid_all":875526,"claims_since":14,"paid_since":245207,"ref_date":"2026-09-30","first_date":"2010-12-31","since_year":2010}
+]

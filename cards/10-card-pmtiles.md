@@ -8,6 +8,7 @@ The decisions, in order, with starting values. No hard rules exist; these are un
   * This build also rejects some FlatGeobuf column types (`flatgeobuf has unsupported column type`); casting DECIMAL to DOUBLE avoids that too.
 * **Columns:** only the columns the map needs, chosen in the export SQL, not with `--include`. A column that is not exported cannot bloat a tile.
   * Dollar values: round to whole dollars, `round(x)::DOUBLE` for tiles and `round(x)::BIGINT` for JSON. Why: `1234` is smaller than `1234.5678` in every tile, and nobody reads cents on a map. A whole-number DOUBLE is written as `1234` in the tile.
+  * Shares and percentages: round to one decimal place (`round: 1` in `configs/_web.yaml`), `round(x, 1)::DOUBLE` in tiles and in JSON. Why: `54.0` reads better than `54` where towns are compared, and `33.4567` is longer in every tile for no gain.
 * **One layer, one file:** one `.pmtiles` per layer, every run with these three flags.
   * `--layer=<name>`: a fixed layer name, so the style never depends on a file name.
   * `--force`: overwrite the previous build. `--allow-existing` is not supported for PMTiles in this version.
@@ -65,12 +66,23 @@ The decisions, in order, with starting values. No hard rules exist; these are un
 * No `--drop-*` or `--coalesce-*` flag: one feature cannot overflow a tile, and any of those flags would only add a way to lose it.
 * Columns: `name` only.
 
+## Town polygons (39 features, zoom 7-12, under 1 MB)
+
+* `--minimum-zoom=7 --maximum-zoom=12`: the same range as the HUC12 polygons this layer replaces as the coloured areas; the map fades the fill out from zoom 12 and the buildings take over.
+* `--detect-shared-borders`: neighbouring towns share one edge (they come from one Census file), so simplification cannot open gaps or overlaps between them.
+* `--simplify-only-low-zooms`: full geometry at zoom 12, so the max-zoom tiles from neighbouring tiles line up.
+* `--no-tiny-polygon-reduction`: never collapse a small town into a pixel; all 39 must stay as real polygons.
+* No `--drop-*` or `--coalesce-*` flag: 39 features cannot overflow a tile, and any of those flags would only add a way to lose one.
+* Columns: identity, the exposure counts, totals and shares, the policy and claims measures, 43 in all (see `configs/_web.yaml`). Whole numbers are `round: 0` and shares and percentages `round: 1`, one decimal place. Every column is a number or a short text, so attributes stay a small part of the file.
+* **Result (Rhode Island, 43 columns):** 0.21 MB (217,460 bytes) against the 1 MB target; 39 features, all present at zoom 12.
+* The county rows of the same table have no shape and are not in the tiles; they go to `web/data/unit_not_assigned.json` (a JSON table, no card section).
+
 ## Verify, don't trust
 
 A built tileset proves itself: the file is under its size target, and the feature count at the max zoom matches the source. Check both for every layer.
 
 * **Size:** `ls -l` each `.pmtiles` against the target above.
-* **Count at max zoom:** decode the max-zoom tiles with `tippecanoe-decode` and compare with the DuckDB row count (HUC12 76, FEMA 7,187, gauges 506, structures 360,549, buildings 397,288, AOI outline 1). Polygons cut at a tile edge appear in more than one tile, so count unique features, not tile rows. The only allowed shortfall is the sliver tolerance above (flood zones and buildings).
+* **Count at max zoom:** decode the max-zoom tiles with `tippecanoe-decode` and compare with the DuckDB row count (HUC12 76, towns 39, FEMA 7,187, gauges 506, structures 360,549, buildings 397,288, AOI outline 1). Polygons cut at a tile edge appear in more than one tile, so count unique features, not tile rows. The only allowed shortfall is the sliver tolerance above (flood zones and buildings).
 * **The as-needed flags can also act at the max zoom** if a tile overflows. If a count comes up short at the max zoom, raise `--maximum-tile-bytes` rather than accept the loss.
 * **Run output:** tippecanoe prints a message when it drops or merges features; read it, don't skip it.
 
