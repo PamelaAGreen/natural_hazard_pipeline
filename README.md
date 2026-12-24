@@ -1,7 +1,8 @@
 # natural_hazard_pipeline
 
 A spatial data pipeline for natural hazard analysis in a user-defined area
-of interest: any US state or set of counties, set in `configs/_aoi.yaml`.
+of interest: one state or a list of counties within one state, set in
+`configs/_aoi.yaml`.
 The first area is Rhode Island. It downloads public data every night, turns
 it into analysis-ready GeoParquet, catalogs it in a versioned data lake, and
 refuses to update the lake when the data breaks its promises.
@@ -243,6 +244,40 @@ set there with the CRS settings (`silver_crs: EPSG:4326` for storage,
 | `14` | MRLC land cover (raster) | not run |
 | `16` | USA Structures building outlines (FEMA and Oak Ridge National Laboratory), by hand | `silver_usa_structures` |
 | `17` | Census cartographic boundary counties (clipped to the shoreline), by hand | `silver_census_cb_counties` |
+
+## Choosing an AOI
+
+The area of interest is set in `configs/_aoi.yaml`. It is either one state
+or a list of counties within one state, never several states. Rhode Island
+(state 44, five counties) is the worked example, and it is the only AOI the
+pipeline has been run on. The AOI counties are not typed into the transforms:
+they come from the lake tables that `configs/_aoi.yaml` fills.
+
+Changing to another state or to a smaller AOI is not yet a one-line edit.
+What does not work yet:
+
+- **State-wide downloads.** Config 16 (USA Structures) filters by state, and
+  configs 19 and 20 (NFIP claims and policies) filter by state. For Harris
+  County, Texas, they would still download all of Texas. Policies have no
+  county field, so a county filter would need the `censusGeoid` prefix, which
+  is untested. Paging and the yearly completeness counts could time out on a
+  large state.
+- **Contract row floors.** The floors in `contracts/` are set for Rhode Island.
+  The exact counts (counties 5, county subdivisions 39, tracts 250, HUC12s 76)
+  and the percentage floors (Overture, NSI, structures, flood hazard layer,
+  gauges, NFIP) all fail the gate for a different AOI until they are reset.
+- **EPSG:5070 is for the lower 48 only.** `measure_crs` and the `EPSG:5070`
+  typed in transforms 10, 40, 60 and 61 are CONUS Albers. They would give
+  wrong areas and distances for Alaska, Hawaii or Puerto Rico.
+- **Full land-cover download.** Config 14 downloads the whole CONUS bundle
+  (about 1.5 GB) whatever the AOI, then clips it.
+- **Rhode Island wording in the map.** The legend text in `web/js/config.js`
+  and the subtitle in `web/index.html` say Rhode Island, and so does the
+  documentation of the web layers. The map's starting view follows the tile
+  bounds, so it does not need changing.
+
+This list comes from reading the configs, contracts, transforms and web code.
+It has not been tested with a second AOI.
 
 ## Publishing your own copy
 
