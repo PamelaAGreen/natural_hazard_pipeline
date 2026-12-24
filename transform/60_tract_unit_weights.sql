@@ -7,23 +7,12 @@
 --   with a block group, community and ZIP, no municipality) to reporting
 --   units: multiply a tract's total by each weight and add up by unit.
 --
--- REPORTING UNITS: county subdivisions from lake.silver_census_cb_cousub:
---   unit_type 'county_subdivision',
---   unit_id = GEOID, unit_name = NAMELSAD. The same layer works in every
---   state, so each unit carries a unit_kind from its LSAD:
---     government      43 town, 44 township, 25 city, 21 borough, 47 village,
---                     and the other general-purpose government codes
---                     37 municipality, 49 charter township, 39 plantation
---     statistical     22 census county division (CCD)
---     administrative  28 District
---     other           everything else (barrio, precinct, district (27),
---                     Township (45), unorganized territory, reservation ...)
---   Code 27 (district, VA and WV magisterial districts) and 45 (numbered
---   townships in AR, KS, MN, NC, NE) are in 'other' on purpose; move them
---   with one line in the CASE below if they belong elsewhere.
---   Places (cb_YYYY_us_place_500k) can be added later as a second unit_type
---   with the same columns. They do not cover the whole state, so they will
---   need an "outside any place" remainder.
+-- REPORTING UNITS: read from lake.reporting_units (transform 59), which holds
+--   the unit list and the unit_kind mapping (government, statistical,
+--   administrative, other, from the LSAD) in one place. This transform uses
+--   unit_type 'county_subdivision'. Places can be added there later as a
+--   second unit_type with the same columns; they do not cover the whole
+--   state, so they will need an "outside any place" remainder.
 --
 -- WHY STRUCTURES, NOT LAND AREA (design, verbatim): people and buildings are
 --   not spread evenly over a tract's land, so splitting a tract by area would
@@ -81,18 +70,11 @@
 CREATE OR REPLACE TABLE lake.tract_unit_weights AS
 WITH
 units AS (
-  SELECT GEOID AS unit_id,
-         NAMELSAD AS unit_name,
-         STATEFP || COUNTYFP AS county_fips,
-         CASE
-           WHEN LSAD IN ('43', '44', '25', '21', '47', '37', '49', '39') THEN 'government'
-           WHEN LSAD = '22' THEN 'statistical'
-           WHEN LSAD = '28' THEN 'administrative'
-           ELSE 'other'
-         END AS unit_kind,
+  SELECT unit_id, unit_name, county_fips, unit_kind,
          geometry AS geom,
          ST_Transform(geometry, 'EPSG:4326', 'EPSG:5070', always_xy := true) AS geom_m
-  FROM lake.silver_census_cb_cousub
+  FROM lake.reporting_units
+  WHERE unit_type = 'county_subdivision'
 ),
 pts AS (
   SELECT s.fd_id,
@@ -153,7 +135,8 @@ weights AS (
   FROM by_structures
   UNION ALL
   SELECT tract_geoid, unit_id, 0 AS n_struct,
-         overlap_m2 / sum(overlap_m2) OVER (PARTITION BY tract_geoid) AS weight,
+         overlap_m2 / sum(overlap_m2) OVER (PARTITION BY tract_geoid ORDER BY unit_id
+                                       ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS weight,
          'area' AS method
   FROM by_area
   WHERE overlap_m2 > 0
