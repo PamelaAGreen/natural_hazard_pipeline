@@ -749,11 +749,24 @@ openfema_refresh() {
     || die "OpenFEMA metadata did not give exactly one record for $2 v$3"
 }
 
-# 19: OpenFEMA API, paged by id ranges like land_arcgis_paged. Skipped when
+# openfema_count <url> <filter> <field>: the API's own count for a filter
+openfema_count() {
+  "${CURL[@]}" -G "$1" --data-urlencode "\$filter=$2" --data-urlencode '$top=1' \
+    --data-urlencode "\$select=$3" --data-urlencode '$inlinecount=allpages' | jq -r '.metadata.count'
+}
+
+# openfema_edge <url> <where> <field> <asc|desc> <dataset>: the first or last non-null value
+openfema_edge() {
+  "${CURL[@]}" -G "$1" --data-urlencode "\$filter=($2) and $3 ne null" --data-urlencode "\$orderby=$3 $4" \
+    --data-urlencode '$top=1' --data-urlencode "\$select=$3" | jq -r --arg d "$5" --arg f "$3" '.[$d][0][$f]'
+}
+
+# 19, 20: OpenFEMA API, paged by id ranges like land_arcgis_paged. Skipped when
 # the dataset's lastDataSetRefresh equals the value recorded at the last landing.
 land_openfema_paged() {
   local layer="$1" cfg="$2" url meta_url dataset version page_size pause order_by idf where
   local out tmp seen refresh before again expected got page count last=0 newest n=0 list cols
+  local count_by pieces="" bad y y1 y2 c
   local pages=()
   url=$(cfg_require "$cfg" source url)
   meta_url=$(cfg_require "$cfg" source metadata_url)
@@ -784,11 +797,30 @@ land_openfema_paged() {
   fi
   echo "Landing: FEMA last refreshed ${dataset} on ${refresh} (last landing: ${before:-none})"
 
-  # The API's own count, to prove paging got everything
-  expected=$("${CURL[@]}" -G "$url" --data-urlencode "\$filter=${where}" --data-urlencode '$top=1' \
-    --data-urlencode "\$select=${idf}" --data-urlencode '$inlinecount=allpages' | jq -r '.metadata.count')
-  [[ "$expected" =~ ^[0-9]+$ && "$expected" -gt 0 ]] || die "OpenFEMA gave no count for: ${where} (got '${expected}')"
-  echo "OpenFEMA reports ${expected} records for: ${where}"
+  # Completeness: how many records the API says match, to prove paging got everything
+  count_by=$(cfg_value "$cfg" source count_by)
+  if [[ -z "$count_by" ]]; then
+    expected=$(openfema_count "$url" "$where" "$idf")
+    [[ "$expected" =~ ^[0-9]+$ && "$expected" -gt 0 ]] || die "OpenFEMA gave no count for: ${where} (got '${expected}')"
+  else
+    # One count over the whole dataset can time out, so count in pieces: one
+    # per year of ${count_by} (first and last year from the API), plus the rows
+    # with no date. They are summed here and compared piece by piece below.
+    pieces="${TMP_DIR}/${layer}_counts.tsv"; claim_temp "$pieces"; expected=0
+    y1=$(openfema_edge "$url" "$where" "$count_by" asc "$dataset"); y1=${y1%%-*}
+    y2=$(openfema_edge "$url" "$where" "$count_by" desc "$dataset"); y2=${y2%%-*}
+    [[ "$y1" =~ ^[0-9]{4}$ && "$y2" =~ ^[0-9]{4}$ ]] || die "OpenFEMA gave no first/last ${count_by} for: ${where}"
+    for ((y = y1; y <= y2; y++)); do
+      c=$(openfema_count "$url" "(${where}) and ${count_by} ge ${y}-01-01T00:00:00.000Z and ${count_by} lt $((y + 1))-01-01T00:00:00.000Z" "$idf")
+      [[ "$c" =~ ^[0-9]+$ ]] || die "OpenFEMA gave no count for ${count_by} in ${y} (got '${c}')"
+      printf '%s\t%s\n' "$y" "$c" >> "$pieces"; expected=$((expected + c))
+    done
+    c=$(openfema_count "$url" "(${where}) and ${count_by} eq null" "$idf")
+    [[ "$c" =~ ^[0-9]+$ ]] || die "OpenFEMA gave no count for ${count_by} null (got '${c}')"
+    printf 'null\t%s\n' "$c" >> "$pieces"; expected=$((expected + c))
+    [[ "$expected" -gt 0 ]] || die "OpenFEMA counts sum to 0 for: ${where}"
+  fi
+  echo "OpenFEMA reports ${expected} records for: ${where}${count_by:+ (counted in yearly pieces of ${count_by})}"
 
   claim_temp "$tmp"
   while :; do
@@ -813,20 +845,43 @@ land_openfema_paged() {
 
   # One read over every page, so the types are inferred from all rows. Dates
   # become TIMESTAMP; HUGEINT (DuckDB's guess for some integers, written to
-  # Parquet as DOUBLE) is cast to BIGINT. Nothing else changes.
-  list=$(printf "'%s'," "${pages[@]}"); list="[${list%,}]"
-  local src="SELECT r.* FROM (SELECT unnest(${dataset}) AS r FROM read_json(${list}, maximum_object_size=1000000000, sample_size=-1))"
+  # Parquet as DOUBLE) is cast to BIGINT; JSON (DuckDB's type for a column that
+  # is null in every row) is cast to VARCHAR. Nothing else changes.
+  # Each page is first rewritten as one record per line (jq), so DuckDB streams
+  # records instead of holding a whole 25 MB page as one value; reading the
+  # policies pages as one object each ran out of memory.
+  local lines=() ndj
+  for page in "${pages[@]}"; do
+    ndj="${page%.json}.ndjson"
+    claim_temp "$ndj"
+    jq -c --arg d "$dataset" '.[$d][]' "$page" > "$ndj"
+    lines+=("$ndj")
+  done
+  list=$(printf "'%s'," "${lines[@]}"); list="[${list%,}]"
+  local src="SELECT * FROM read_json(${list}, format = 'newline_delimited', sample_size = -1)"
   cols=$(duckdb -noheader -list -c "SELECT string_agg(CASE WHEN column_type = 'HUGEINT'
       THEN 'CAST(\"' || column_name || '\" AS BIGINT) AS \"' || column_name || '\"'
+      WHEN column_type = 'JSON'
+      THEN 'CAST(\"' || column_name || '\" AS VARCHAR) AS \"' || column_name || '\"'
       ELSE '\"' || column_name || '\"' END, ', ') FROM (DESCRIBE ${src});")
   duckdb -c "COPY (SELECT ${cols} FROM (${src}) ORDER BY ${idf}) TO '${tmp}' (FORMAT parquet, COMPRESSION zstd);"
   got=$(count_rows "$tmp")
   [[ "$got" == "$expected" ]] || die "landed $got rows but OpenFEMA reports $expected; bronze file left untouched"
+  if [[ -n "$count_by" ]]; then
+    # Every piece must match its own landed rows, so a short year is named
+    bad=$(duckdb -noheader -list -c "
+      WITH a AS (SELECT piece, n FROM read_csv('${pieces}', delim='\t', header=false, columns={'piece':'VARCHAR','n':'BIGINT'})),
+           l AS (SELECT coalesce(CAST(year(\"${count_by}\") AS VARCHAR), 'null') AS piece, count(*) AS n FROM read_parquet('${tmp}') GROUP BY 1)
+      SELECT coalesce(string_agg(coalesce(a.piece, l.piece) || ': API ' || coalesce(a.n, 0) || ', landed ' || coalesce(l.n, 0), '; '), '')
+      FROM a FULL JOIN l ON a.piece = l.piece WHERE coalesce(a.n, 0) <> coalesce(l.n, 0);")
+    [[ -z "$bad" ]] || die "pieces differ from the landed rows (${bad}); bronze file left untouched"
+    echo "Completeness: $(wc -l < "$pieces" | tr -d ' ') pieces sum to ${expected}, equal to the landed rows, and every piece matches"
+  fi
   again=$(openfema_refresh "$meta_url" "$dataset" "$version")
   [[ "$again" == "$refresh" ]] || die "FEMA refreshed ${dataset} during the download (${refresh} -> ${again}); bronze file left untouched. Run again."
 
   LOG_NOTE="source_refresh=${refresh}"
-  finish_vector "$layer" "$cfg" "$tmp" "$out" "${pages[@]}"
+  finish_vector "$layer" "$cfg" "$tmp" "$out" "${pages[@]}" "${lines[@]}" ${pieces:+"$pieces"}
   printf '%s\n' "$refresh" > "$seen"     # recorded only after bronze was replaced
 }
 
@@ -905,6 +960,7 @@ method_for() {
     census_cb_counties)    echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;
     census_cb_cousub)      echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;
     nfip_claims)           echo "land_openfema_paged|OpenFEMA API, paged by id, skipped when FEMA's refresh date is unchanged" ;;
+    nfip_policies)         echo "land_openfema_paged|OpenFEMA API, paged by id, counted in yearly pieces, skipped when FEMA's refresh date is unchanged" ;;
     *)                    echo "" ;;
   esac
 }

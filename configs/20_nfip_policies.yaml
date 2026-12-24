@@ -1,0 +1,91 @@
+name: nfip_policies
+description: OpenFEMA NFIP redacted policies (NfipPolicies v3) for the AOI's state, one row per policy term, every field as delivered; a table, no geometry.
+
+tool: duckdb
+
+source:
+  url: https://www.fema.gov/api/open/v3/NfipPolicies
+  metadata_url: https://www.fema.gov/api/open/v1/OpenFemaDataSets   # the dataset's own last-refresh date, read before every run
+  dataset: NfipPolicies    # also the JSON key that holds the records
+  version: 3
+  page_size: 10000         # per request; same as config 19
+  page_pause_seconds: 2    # pause between pages; the server is shared, so be polite
+  order_by: id ASC         # stable paging order (unique record id)
+  count_by: policyEffectiveDate   # completeness is counted in yearly pieces of this field: one count over the whole dataset times out
+
+filter:
+  bbox: none
+  where: "propertyState eq '{state_abbr}'"   # OData, on the server; {state_abbr} comes from configs/_aoi.yaml
+
+output:
+  dir: data/bronze
+  file: bronze_nfip_policies.parquet
+  format: parquet   # a table, no geometry
+
+crs:
+  storage: none
+  native: none
+
+notes: >
+  Run by hand for now (not in the nightly lists):
+  scripts/01_ingest_bronze.sh nfip_policies
+  Source: OpenFEMA, NFIP Redacted Policies v3 (FEMA Federal Insurance
+  Directorate). The v2 name (FimaNfipPolicies) is gone; its endpoint returns
+  404. Refreshed monthly (accrualPeriodicity R/P1M); when this was added the
+  dataset's lastDataSetRefresh was 2026-11-15T19:43:49Z and it held
+  74,778,941 records nationally, 211,862 for RI, with policyEffectiveDate from
+  2009-01-01 to 2026-09-30.
+  WHAT A ROW IS: one policy TERM, not one policy. A policy renewed each year
+  appears once per term, and policyCount weights the row (a row can stand for
+  more than one policy: condominium units, for example). Never count rows as
+  policies; sum policyCount. "Policies in force" is not defined here: it will
+  be defined in a transform as the terms that cover a reference date, weighted
+  by policyCount. Bronze keeps the raw terms.
+  Same method, refresh-date skip, paging and field handling as config 19 (see
+  its notes): lastDataSetRefresh is read from the OpenFEMA metadata and
+  recorded in data/bronze/bronze_nfip_policies.source_refresh after bronze is
+  replaced; an unchanged date means nothing is downloaded and the log says
+  "skipped". Paged by id ranges, page_size rows, page_pause_seconds apart,
+  through the shared curl retry and --max-time cap. Dates become TIMESTAMP
+  (UTC); HUGEINT columns are stored as BIGINT and JSON columns (reportedCity,
+  always null) as VARCHAR. Every field is kept (87 as of v3).
+  Completeness: one $inlinecount over the whole dataset times out (503 after
+  60 s), so the run counts in pieces (source.count_by). The API gives the
+  first and last year of policyEffectiveDate; each year is counted on its own,
+  plus the rows with no date. The pieces are summed, and the landed rows must
+  equal the sum and every year must match its own landed count, or the run
+  fails and bronze is left untouched. Only verified for RI (up to 14,775 rows
+  a year); a very large state may need smaller pieces.
+  REDACTED: no addresses and no policy holder. Geography is block group
+  (censusGeoid, 12 digits), NFIP community (nfipRatedCommunityNumber,
+  nfipCommunityNumberCurrent, nfipCommunityName) and ZIP (reportedZipCode).
+  There is NO county field: county is the first 5 digits of censusGeoid.
+  Latitude and longitude are rounded to 0.1 degree, so they cannot place a
+  policy. reportedCity is null on every record. Do not geocode from this
+  table.
+  Quality findings for RI (full table, 211,862 terms, 2026-12-24): censusGeoid
+  is null on 658 (0.31%), spread evenly over the years (about 55 a year);
+  32 non-null geoids are in other states (3 other county prefixes, 8 in all);
+  209,762 of the 211,204 non-null geoids (99.3%) match the 2020 tracts in the
+  lake, the rest likely older tract vintages; 750 distinct block groups.
+  reportedZipCode is blank on 108 (0.05%). reportedCity is null on all.
+  Latitude and longitude: 55 distinct points. Community number, name and
+  current number are never null; 40 distinct community IDs, all in the RI
+  range (44xxxx), unlike claims, which carry other states' IDs.
+  policyTerminationDate is never null, but on 1 term it is not after
+  policyEffectiveDate. policyCount is 1 on most rows; 1,937 rows are above 1
+  (up to 199), so the 211,862 terms have a policyCount sum of 247,536.
+  Landed 2026-12-24 (first run, Rhode Island): 211,862 rows, equal to the sum
+  of the API's counts (19 pieces: yearly counts 2009 to 2026, plus 2027 and
+  the null-date piece, both 0); every year matches its landed rows; 211,862
+  distinct ids; 87 columns (8 TIMESTAMP, none HUGEINT or JSON); 6,099,004
+  bytes; lastDataSetRefresh 2026-11-15T19:43:49.083Z. 22 requests of up to
+  10,000 records, 2 s apart; about 7 minutes from start to finish (10:10:54 to
+  10:17:55). A second run read the same refresh date, downloaded nothing, kept
+  the file and logged "skipped" (under a second). The first attempt failed in
+  DuckDB with an out-of-memory error reading whole pages (25 MB each) as one
+  JSON value; each page is now rewritten one record per line with jq first,
+  and claims were re-run to check the file is byte-identical.
+  Rebuild by hand: run the command above. To force a download, delete
+  data/bronze/bronze_nfip_policies.source_refresh. The state comes from
+  state_abbr in configs/_aoi.yaml, so this works for any state.
