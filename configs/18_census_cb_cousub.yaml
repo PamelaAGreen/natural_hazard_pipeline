@@ -1,0 +1,67 @@
+name: census_cb_cousub
+description: Census cartographic boundary county subdivisions (shoreline-clipped, 1:500,000) for the AOI counties, the first reporting-unit layer.
+
+tool: ogr2ogr
+
+source:
+  url: https://www2.census.gov/geo/tiger/GENZ2025/shp/cb_2025_us_cousub_500k.zip
+  layer: cb_2025_us_cousub_500k
+
+filter:
+  bbox: none
+  where: "STATEFP = '{state_fips}' AND COUNTYFP IN ({county_fips3})"   # from state_fips and county_fips in _aoi.yaml (county_fips3 is the 3-digit county part)
+
+output:
+  dir: data/bronze
+  file: bronze_census_cb_cousub.parquet
+  format: geoparquet
+
+crs:
+  storage: EPSG:4326
+  native: EPSG:4269
+
+notes: >
+  Run by hand, not in the nightly (the file changes once a year):
+  scripts/01_ingest_bronze.sh census_cb_cousub
+  What it is: the Census Bureau's county subdivisions, the first level of
+  division inside a county, from the cartographic boundary file at 1:500,000.
+  The type differs by state, so every row carries LSAD (legal/statistical area
+  description) and the layer must be labelled by type, never shown as
+  "municipalities". Real governments: town (LSAD 43), township (44), city (25),
+  borough (21), village (47). Statistical areas, not governments: census
+  county division (CCD, 22). District (28) is administrative, not a municipal
+  government. Other codes exist (barrio, precinct, plantation and so on).
+  Rhode Island is all governments: 31 towns and 8 cities. In CCD states (for
+  example CA, TX, FL, GA) the same layer holds statistical areas. The file has
+  no FUNCSTAT field, so LSAD is the only type signal; it is kept as delivered.
+  Cartographic boundary files are clipped to the shoreline and generalized
+  (simplified) for display at small scales. Use them for drawing, labelling
+  and assigning points or tracts to a unit. Do not use them for area or
+  distance: generalization changes the geometry. ALAND and AWATER are the
+  Census Bureau's official figures, not measured from these shapes. Any
+  area or distance is measured in measure_crs from _aoi.yaml.
+  Design note: county subdivisions are the first "reporting unit" layer.
+  Places (cb_YYYY_us_place_500k, incorporated cities and CDPs) are planned as
+  a second unit layer later, with a map toggle. Places do not cover the whole
+  state, so they will need an "outside any place" remainder. The town
+  transforms will use common unit columns (unit_type, unit_id, unit_name,
+  unit_kind, geometry) so places can be added without rework.
+  Landed 2026-12-24: 39 rows, 39 distinct GEOIDs, all 5 AOI counties: 31 towns
+  (LSAD 43) and 8 cities (LSAD 25). 35 POLYGON and 4 MULTIPOLYGON, 25 to 211
+  vertices each, 0 invalid, 52,689 bytes, native EPSG:4269. The where clause
+  uses the {county_fips3} token (the 3-digit county codes from county_fips,
+  as the script expands it), so it works for any AOI.
+  Vintage: 2025 cartographic boundary files (GENZ2025), national file 40.4 MB,
+  last modified 2026-04-23, 36,360 features nationally. The newest GENZ folder
+  was GENZ2025 when this was added (2026-12-24); GENZ2026 did not exist yet.
+  Shapefile in NAD83 (EPSG:4269), kept as it arrives. Fields as delivered:
+  STATEFP, COUNTYFP, COUSUBFP, COUSUBNS, GEOIDFQ, GEOID, NAME, NAMELSAD,
+  STUSPS, NAMELSADCO, STATE_NAME, LSAD, ALAND, AWATER. One row per county
+  subdivision in the AOI counties.
+  Rebuild by hand: run the command above. For a newer vintage, change the year
+  in the url and the layer name together (cb_YYYY_us_cousub_500k, GENZ YYYY),
+  check the newest year with a request to
+  https://www2.census.gov/geo/tiger/, then rerun and rebuild silver, the lake
+  table and the transforms that read it. The AOI counties come from
+  county_fips and state_fips in _aoi.yaml, so this works for any area of
+  interest.

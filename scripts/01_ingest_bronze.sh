@@ -810,7 +810,8 @@ method_for() {
     mrlc_land_cover)       echo "land_mrlc|curl ZIP to data/_tmp, gdal_translate COG, checklist" ;;
     usa_structures)        echo "land_arcgis_paged|ArcGIS REST query, state where, paged by OBJECTID ranges" ;;
     census_cb_counties)    echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;
-    *)                     echo "" ;;
+    census_cb_cousub)      echo "land_vsizip_where|ogr2ogr /vsizip//vsicurl/, -where" ;;
+    *)                    echo "" ;;
   esac
 }
 
