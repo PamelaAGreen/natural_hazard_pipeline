@@ -54,6 +54,9 @@
 --   insurance requirements. The gauges in these subbasins matter for storms
 --   whose impacts reach beyond the SFHA.
 --
+-- The DOUBLE value sums are ordered by fd_id (sum(x ORDER BY fd_id)): a float
+-- sum in parallel has no fixed order, so the last digits changed from run to
+-- run. Ordered, the same input gives the same table every time.
 -- Reads lake tables only. Counts and sums only, so no measuring in
 -- measure_crs. Sums are BIGINT (counts, population) or DOUBLE (values).
 CREATE OR REPLACE TABLE lake.huc12_summary AS
@@ -68,18 +71,18 @@ WITH g AS (
 s AS (
   SELECT huc12,
          count(*) FILTER (WHERE flood_band = 'SFHA') AS sfha_n_struct,
-         sum(val_struct) FILTER (WHERE flood_band = 'SFHA') AS sfha_val_struct,
-         sum(val_cont) FILTER (WHERE flood_band = 'SFHA') AS sfha_val_cont,
+         sum(val_struct ORDER BY fd_id) FILTER (WHERE flood_band = 'SFHA') AS sfha_val_struct,
+         sum(val_cont ORDER BY fd_id) FILTER (WHERE flood_band = 'SFHA') AS sfha_val_cont,
          sum(pop2amu65 + pop2amo65) FILTER (WHERE flood_band = 'SFHA') AS sfha_pop_night,
          sum(pop2pmu65 + pop2pmo65) FILTER (WHERE flood_band = 'SFHA') AS sfha_pop_day,
          count(*) FILTER (WHERE flood_band = '0.2 PCT') AS pct02_n_struct,
-         sum(val_struct) FILTER (WHERE flood_band = '0.2 PCT') AS pct02_val_struct,
-         sum(val_cont) FILTER (WHERE flood_band = '0.2 PCT') AS pct02_val_cont,
+         sum(val_struct ORDER BY fd_id) FILTER (WHERE flood_band = '0.2 PCT') AS pct02_val_struct,
+         sum(val_cont ORDER BY fd_id) FILTER (WHERE flood_band = '0.2 PCT') AS pct02_val_cont,
          sum(pop2amu65 + pop2amo65) FILTER (WHERE flood_band = '0.2 PCT') AS pct02_pop_night,
          sum(pop2pmu65 + pop2pmo65) FILTER (WHERE flood_band = '0.2 PCT') AS pct02_pop_day,
          count(*) FILTER (WHERE flood_band = 'OUTSIDE') AS out_n_struct,
-         sum(val_struct) FILTER (WHERE flood_band = 'OUTSIDE') AS out_val_struct,
-         sum(val_cont) FILTER (WHERE flood_band = 'OUTSIDE') AS out_val_cont,
+         sum(val_struct ORDER BY fd_id) FILTER (WHERE flood_band = 'OUTSIDE') AS out_val_struct,
+         sum(val_cont ORDER BY fd_id) FILTER (WHERE flood_band = 'OUTSIDE') AS out_val_cont,
          sum(pop2amu65 + pop2amo65) FILTER (WHERE flood_band = 'OUTSIDE') AS out_pop_night,
          sum(pop2pmu65 + pop2pmo65) FILTER (WHERE flood_band = 'OUTSIDE') AS out_pop_day
   FROM lake.structures_master
