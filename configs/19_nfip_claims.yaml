@@ -25,6 +25,10 @@ crs:
   storage: none
   native: none
 
+silver:
+  cast: "id:BIGINT"   # column:DuckDB type; bronze already has the right types, so this changes nothing and only fails loudly if id is ever not an integer
+  sort: "id"          # no geometry: sorted by id (unique), no Hilbert, bbox or CRS
+
 notes: >
   Nightly, and cheap when nothing changed. Run by hand with:
   scripts/01_ingest_bronze.sh nfip_claims
@@ -73,6 +77,13 @@ notes: >
   file; 19 s from start to finish. A second run straight after read the same
   refresh date, downloaded nothing, kept the bronze file as it was and logged
   "skipped" (0.3 s).
+  Silver (2026-12-24): scripts/02_optimize_silver.sh --force --if-changed
+  nfip_claims, the table branch (as for config 11): no geometry, so no
+  transform, repair, bbox or Hilbert sort. All 84 columns kept, no renames;
+  silver.cast is an identity cast on id (BIGINT), only there so a bad id
+  fails loudly; sorted by id, zstd, one row group. 7,038 rows in both;
+  333,774 bytes, the same as bronze, because bronze is already written
+  sorted by id with zstd.
   Rebuild by hand: run the command above. To force a download, delete
   data/bronze/bronze_nfip_claims.source_refresh. The state comes from
   state_abbr in configs/_aoi.yaml, so this works for any state.
