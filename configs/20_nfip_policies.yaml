@@ -26,6 +26,10 @@ crs:
   storage: none
   native: none
 
+silver:
+  cast: "id:BIGINT"   # column:DuckDB type; bronze already has the right types, so this changes nothing and only fails loudly if id is ever not an integer
+  sort: "id"          # no geometry: sorted by id (unique), no Hilbert, bbox or CRS
+
 notes: >
   Run by hand for now (not in the nightly lists):
   scripts/01_ingest_bronze.sh nfip_policies
@@ -86,6 +90,15 @@ notes: >
   DuckDB with an out-of-memory error reading whole pages (25 MB each) as one
   JSON value; each page is now rewritten one record per line with jq first,
   and claims were re-run to check the file is byte-identical.
+  Silver (2026-12-24): scripts/02_optimize_silver.sh --force --if-changed
+  nfip_policies, the table branch (as for configs 11 and 19): no geometry, so
+  no transform, repair, bbox or Hilbert sort. All 87 columns kept, no renames;
+  silver.cast is an identity cast on id (BIGINT), only there so a bad id
+  fails loudly; sorted by id, zstd, 100,000-row groups (3). 211,862 rows in
+  both. 6,236,496 bytes against 6,099,004 for bronze: silver is 2.3% larger,
+  not smaller, most likely because bronze was written with DuckDB's default
+  row group size (about 122,880 rows) and silver with the card's 100,000; the
+  data and order are the same.
   Rebuild by hand: run the command above. To force a download, delete
   data/bronze/bronze_nfip_policies.source_refresh. The state comes from
   state_abbr in configs/_aoi.yaml, so this works for any state.
