@@ -53,6 +53,9 @@ Produced by this step (elsewhere in the repo):
 - Update 2026-12-23: step 10 added a static web map on GitHub Pages and
   two more gold tables (`buildings`, `aoi_outline`), so serving is built and
   gold holds five tables; see [`10_web_map/`](../10_web_map/).
+- Update 2026-12-24: the map's areas are now towns, fed by four more gold
+  tables (`unit_flood_exposure`, `unit_nfip_claims`, `unit_nfip_policies`,
+  `unit_flood_summary`); see [`10_web_map/`](../10_web_map/).
 
 ## The defend verdict
 

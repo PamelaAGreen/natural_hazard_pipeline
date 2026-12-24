@@ -18,7 +18,7 @@ Use whichever suits you. Both read the same configs and write the same
 files.
 
 **The live map:** <https://pamelaagreen.github.io/natural_hazard_pipeline/>
-(a static web map of the Rhode Island flood exposure, built in step 10).
+(a static web map of Rhode Island flood exposure and flood insurance by town, built in step 10).
 
 Built while working through [Matt Forrest's SpatialLab (Modern GIS)](https://forrest.nyc/go/spatial-lab/).
 Matt's original kit is not in this repo; the versions here are adapted to this project.
@@ -29,9 +29,11 @@ Matt's original kit is not in this repo; the versions here are adapted to this p
 and trusted (steps 01 to 05 below). Steps 06 to 08 add the architecture,
 the transforms and the spatial joins. Step 10 adds the web map.
 
-**The five gold tables:** `structures_master`, `huc12_summary` and
+**The gold tables:** `structures_master`, `huc12_summary` and
 `huc12_occupancy` (steps 07 and 08), then `buildings` and `aoi_outline`
-(step 10), all built by the nightly transforms.
+(step 10), and the town tables `unit_flood_exposure`, `unit_nfip_claims`,
+`unit_nfip_policies` and `unit_flood_summary` (transforms 59 to 64), all built by
+the nightly transforms. The map reads `unit_flood_summary`.
 
 The results are screening-level estimates from public data, not a risk
 assessment; see "Limits of the data" in
@@ -73,7 +75,7 @@ prompts, in order). Start there for the details.
 | **06 Architecture** | Draws the system as it runs today and defends every box: a diagram, a decision log and named risks. No code | [`06_architecture/`](06_architecture/) | none | `06-draw-the-architecture`, `06-defend-the-architecture` |
 | **07 Idempotency and transforms** | Proves the nightly run is safe to rerun, then builds derived lake tables from numbered SQL files, each with a grain check | [`07_idempotency_determinism/`](07_idempotency_determinism/) | `transform.sh` | `07-make-it-idempotent`, `07-add-a-transform`, `07-dev-sandbox` |
 | **08 Spatial joins** | Joins the structures to HUC12 watersheds and FEMA flood bands (SFHA, 0.2%, outside), summarizes each watershed with its gauges, and benchmarks the join in DuckDB and SedonaDB | [`08_spatial_joins/`](08_spatial_joins/) | `transform.sh` | `08-the-big-join`, `08-benchmark-an-engine`, `07-add-a-transform`, `07-dev-sandbox` |
-| **10 Web map** | Exports the gold tables as PMTiles and JSON and publishes a static MapLibre map with GitHub Pages: subbasins by flood band, flood zones, gauges, one polygon per building, an outline of the area, and four basemaps | [`10_web_map/`](10_web_map/) | `scripts/10_export_web.sh` | `10-export-web-layers`, `07-add-a-transform`, `07-dev-sandbox` |
+| **10 Web map** | Exports the gold tables as PMTiles and JSON and publishes a static MapLibre map with GitHub Pages: towns colored by flood exposure, flood insurance policies and claims, flood zones, one polygon per building, an outline of the area, and four basemaps | [`10_web_map/`](10_web_map/) | `scripts/10_export_web.sh` | `10-export-web-layers`, `07-add-a-transform`, `07-dev-sandbox` |
 
 **Architecture:** how the pieces fit together is in [`docs/architecture.mmd`](docs/architecture.mmd) (Mermaid diagram), with the reasons and named risks in [`docs/architecture-decisions.md`](docs/architecture-decisions.md).
 
@@ -271,10 +273,13 @@ What does not work yet:
   wrong areas and distances for Alaska, Hawaii or Puerto Rico.
 - **Full land-cover download.** Config 14 downloads the whole CONUS bundle
   (about 1.5 GB) whatever the AOI, then clips it.
-- **Rhode Island wording in the map.** The legend text in `web/js/config.js`
-  and the subtitle in `web/index.html` say Rhode Island, and so does the
-  documentation of the web layers. The map's starting view follows the tile
-  bounds, so it does not need changing.
+- **Rhode Island wording in the map.** The subtitle (`page.subtitle`) and the
+  imagery percentage in the About text in `web/js/config.js`, and the subtitle
+  in `web/index.html`, say Rhode Island, and so does the documentation of the
+  web layers. The unit noun (`unit`: town) and the "county subdivision" text
+  also fit New England better than other states, where Census county
+  subdivisions can be townships, districts or precincts. The map's starting
+  view follows the tile bounds, so it does not need changing.
 
 This list comes from reading the configs, contracts, transforms and web code.
 It has not been tested with a second AOI.

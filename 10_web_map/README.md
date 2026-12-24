@@ -33,8 +33,14 @@ leaves the old file alone.
 **The flood bands** are the ones from step 08: `SFHA` (FEMA's 1% annual chance
 zones), `0.2 PCT` (shaded X, the 0.2% chance) and `OUTSIDE`. **The 500-year
 extent is the SFHA plus the 0.2% band.** On the map, the band buttons read
-"100-year (SFHA)", "Additional risk in a 500-year flood", "500-year" and
-"Outside both".
+"100-year (SFHA)", "Additional risk in a 500-year flood" and "500-year". The
+towns are not colored by "Outside both"; the building outlines still show it.
+
+**The coloured areas are towns**, the Census county subdivisions (39 in Rhode
+Island), joined to flood exposure, NFIP policies in force and NFIP claims in
+`lake.unit_flood_summary` (transform 64). The map prints those numbers; the
+shares, ratios and percentages are computed in the transform, not in the
+browser.
 
 **A building's flood band follows FEMA's any-part rule:** a building counts in
 a zone if any part of its outline touches it, so `flood_band` on a building is
@@ -79,27 +85,36 @@ Used by this step (elsewhere in the repo):
 
 ## The web layers
 
-Seven files, 50,675,436 bytes (48.33 MB) in all. 1 MB is 1,048,576 bytes.
+Six files in `web/data/`, 49,700,309 bytes (47.40 MB) in all. 1 MB is 1,048,576 bytes.
 "Features" is what I counted by decoding the file's tiles at the maximum zoom
 or, for the JSON, the rows; the lake row counts are in the checks the script
 prints.
 
 | Layer | Source table | Columns | Features | Zoom | Size |
 |---|---|---:|---:|---|---:|
-| `huc12` | `lake.huc12_summary` | 20 | 76 | 7–12 | 0.80 MB |
-| `huc12_occupancy` (JSON) | `lake.huc12_occupancy` | 10 | 387 | none | 0.07 MB |
+| `towns` | `lake.unit_flood_summary`, `unit_type = 'county_subdivision'` | 43 | 39 | 7–12 | 0.21 MB |
+| `unit_not_assigned` (JSON) | `lake.unit_flood_summary`, `unit_type = 'county_unassigned'` | 11 | 5 | none | 0.001 MB |
 | `flood_zones` | `lake.silver_fema_nfhl`, filtered to the SFHA and 0.2% polygons | 3 | 7,185 (+2 allowed misses) | 8–14 | 6.99 MB |
-| `gauges` | `lake.silver_usgs_gauge_locations`, types `ST`, `ST-TS`, `OC-CO` | 4 | 506 | 7–14 | 0.27 MB |
 | `structures` | `lake.structures_master`, `in_aoi AND NOT is_phantom` | 10 | 360,549 | 11–14 | 19.88 MB |
 | `buildings` | `lake.buildings` | 12 | 397,288 | 13–14 | 20.24 MB |
 | `aoi_outline` | `lake.aoi_outline` | 1 | 1 | 6–14 | 0.08 MB |
 
 Notes on the table:
 
-- `huc12` has the subbasin totals by band (structures, dollars, people at
-  night and by day), so the choropleth needs no join in the browser.
-- `huc12_occupancy` is the one JSON file: the panel reads it for the
-  vulnerable occupancies in a subbasin and band.
+- `towns` has each town's exposure by band (buildings, homes, value, people),
+  the shares of the town's totals (one decimal), the policies in force, the
+  policy ratio and change, and the claims, so the map needs no join in the
+  browser. A value that is NULL in the lake (for example the policy ratio of a
+  town with under 50 buildings in the 100-year zone) is left out of the tile,
+  and the map draws that town hatched.
+- `unit_not_assigned` is the one JSON file: the policies and claims that have a
+  county but could not be placed in a town (one row per county, no shape). The
+  map prints their totals under the ranked list and in About, and takes the
+  policy and claims dates from it.
+- `huc12`, `huc12_occupancy` and `gauges` are still in `configs/_web.yaml`
+  and the export script, but their files are no longer in `web/data/` and the
+  map does not read them. Run `scripts/10_export_web.sh huc12` (or the others)
+  to make them again.
 - `flood_zones` keeps three columns (`FLD_ZONE`, `ZONE_SUBTY`, `SFHA_TF`). The
   filter repeats the 0.2% band rule from `transform/10_structures_master.sql`
   only to choose which polygons to draw.
@@ -206,11 +221,24 @@ for drawing the edge of the area, not for measuring.
 - **The Overture pin moves by hand.** Release 2026-10-21.0 was removed from S3,
   and the nightly reported DEGRADED. I moved the pin to 2026-12-16.0 and
   rebuilt everything downstream, then re-exported.
-- **Subbasin totals still count NSI points.** The choropleth and the panel come
-  from `lake.huc12_summary`, which counts structures, not buildings.
+- **Town totals count buildings by outline.** `lake.unit_flood_summary` comes
+  from the building layer (the any-part rule), so the town numbers match the
+  outlines. The older subbasin tables (`lake.huc12_summary`) counted NSI points
+  and are no longer on the map.
+- **Towns, not subbasins.** Policies and claims are reported by county and
+  census tract, not by watershed, so the map's areas became towns. The
+  subbasin and gauge layers left the map; their tables and exports stay in the
+  pipeline.
 - **One color scale for three views.** The 100-year, additional-risk and
   500-year views share breaks computed from the 500-year values, so the colors
-  compare; "Outside both" has its own scale and says so.
+  compare. The insurance and claims measures do not depend on the band; the
+  policy ratio and the change in policies have fixed classes, and a town with
+  no value is hatched, never colored as zero.
+- **Policies are estimates by town.** Policies and claims are located by census
+  tract and split across towns by where the tract's buildings are (transforms
+  60 to 64), so a town's figure is an estimate. A policy is an insured unit,
+  not a building, so a ratio of 100 or more means many policies per building,
+  not full coverage.
 - **One merged basemap style.** OpenFreeMap's Positron (Light) and Liberty
   (Streets) share one vector source. The page loads both layer sets into one
   style and switches visibility by zoom: Auto shows Light below zoom 13 and
@@ -333,15 +361,15 @@ panel says they can be offset by a few metres from the imagery.
 - **Phantoms with a USA Structures building nearby.** 287 of the 1,268 in-AOI
   phantoms have a USA Structures building within 20 m. They stay phantoms,
   because `transform/10_structures_master.sql` still uses Overture.
-- **Subbasin totals still count NSI points.** The choropleth and panel do not
-  use the building layer's outline bands.
-- **NOAA tide gauges for coastal flooding.** The 27 USGS coastal gauges are
-  what the map has.
-- **Gauges upstream.** Nothing walks `tohuc` to gauges one or two subbasins up.
-- **NFIP claims.** No claims data in the map.
-- **A browser check of the gauge link.** The USGS page returned 403 to `curl`;
-  I have not confirmed it opens in a browser. The drainage-area unit "sq mi"
-  is USGS convention, not confirmed in the schema.
+- **Subbasins and gauges on the map.** The map no longer shows them, and the
+  gauge-gap outline went with them. `lake.huc12_summary`, `lake.huc12_occupancy`
+  and the gauge tables are still built nightly.
+- **Policies and claims not placed in a town.** Records with a county but no
+  usable tract are counted for the county only (the `unit_not_assigned` file);
+  records with no county are in no total.
+- **A look at the town layer in a browser.** The tiles and the page's
+  numbers were checked against the lake; how the hatching and the colors look
+  was not checked by tool.
 - **Other browsers and devices.** Tested in headless Chrome only; no Safari,
   Firefox, real phone, or keyboard-only pass on the basemap radios.
 - **The nightly does not re-export the tiles.** They are exported by hand, so

@@ -23,7 +23,7 @@ flowchart LR
     BRONZE["Bronze: data/bronze/ - bronze_layer.parquet in native CRS, plus land cover raster"]
     SILVER["Silver: data/silver/ - silver_layer.parquet, EPSG:4326, repaired, Hilbert sorted, bbox column"]
     CATALOG["DuckLake catalog: data/catalog/groundwork.ducklake, data in data/lake/ - ten lake.silver_* tables"]
-    GOLD["Gold: lake.structures_master, lake.huc12_summary, lake.huc12_occupancy, lake.buildings, lake.aoi_outline"]
+    GOLD["Gold: lake.structures_master, lake.huc12_summary, lake.huc12_occupancy, lake.buildings, lake.aoi_outline, and the town tables lake.unit_flood_exposure, lake.unit_nfip_claims, lake.unit_nfip_policies, lake.unit_flood_summary"]
     BRONZE -->|"Optimize: scripts/02_optimize_silver.sh - DuckDB"| SILVER
     CATALOG -->|"Transform: transform.sh - DuckDB SQL"| GOLD
   end
@@ -31,7 +31,7 @@ flowchart LR
   GATE["Contract gate - DuckDB, checks.sh as a Prefect task (checks silver before each lake refresh)"]
 
   subgraph SERVING["Serving"]
-    EXPORT["Web export, run by hand: scripts/10_export_web.sh - tippecanoe, PMTiles and JSON in web/data/ (gold tables, plus silver flood zones and gauges)"]
+    EXPORT["Web export, run by hand: scripts/10_export_web.sh - tippecanoe, PMTiles and JSON in web/data/ (gold tables, plus the silver flood zones)"]
     SV["GitHub Pages web map: static PMTiles files read by MapLibre in the browser (published by GitHub Actions, no server)"]
     EXPORT --> SV
   end

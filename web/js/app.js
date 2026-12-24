@@ -1,5 +1,7 @@
-/* Map logic. Layers, metrics, bands, colors and labels come from config.js;
-   nothing about the data is hard-coded here. */
+/* Map logic. Layers, measures, bands, colors and labels come from config.js;
+   nothing about the data is hard-coded here. The towns' shares, ratios and
+   percentages are computed in the lake (transform 64): this file colors and
+   prints them. */
 (function () {
   'use strict';
 
@@ -8,7 +10,10 @@
 
   const state = { band: C.defaultBand, metric: C.defaultMetric };
   let map = null;
-  let subbasins = null;        // Map: huc12 code -> attributes, read once from the zoom-7 tiles
+  let towns = null;            // Map: unit_id -> attributes, read once from the zoom-7 tiles
+  let notAssigned = null;      // the not-assigned file, summed (null until loaded)
+  let notAssignedFailed = false;
+  let current = null;          // the last computed classes, used by the legend and the ranked list
 
   // ---------------------------------------------------------------- errors
   // Failures are shown in the panel and logged. Nothing is swallowed.
@@ -26,29 +31,58 @@
   // ------------------------------------------------------------ formatting
   const sig3 = (x) => String(parseFloat(x.toPrecision(3)));
   const FORMATS = {
-    int: (v) => Math.round(v).toLocaleString('en-US'),
+    int: (v) => Math.round(Number(v)).toLocaleString('en-US'),
     usd: (v) => {
-      const a = Math.abs(v);
-      if (a >= 1e9) return '$' + sig3(v / 1e9) + 'B';
-      if (a >= 1e6) return '$' + sig3(v / 1e6) + 'M';
-      if (a >= 1e3) return '$' + sig3(v / 1e3) + 'K';
-      return '$' + Math.round(v);
+      const n = Number(v), a = Math.abs(n);
+      if (a >= 1e9) return '$' + sig3(n / 1e9) + 'B';
+      if (a >= 1e6) return '$' + sig3(n / 1e6) + 'M';
+      if (a >= 1e3) return '$' + sig3(n / 1e3) + 'K';
+      return '$' + Math.round(n);
     },
+    pct1: (v) => Number(v).toFixed(1) + '%',
+    pct1s: (v) => {
+      const n = Number(v);
+      return (n > 0 ? '+' : n < 0 ? '\u2212' : '') + Math.abs(n).toFixed(1) + '%';
+    },
+    ratio1: (v) => Number(v).toFixed(1),
   };
 
-  // Whole numbers and whole dollars, for popups (the legend uses the short forms above)
+  // Whole numbers and whole dollars, for popups
   const FORMATS_FULL = {
     int: (v) => Math.round(Number(v)).toLocaleString('en-US'),
     usd: (v) => '$' + Math.round(Number(v)).toLocaleString('en-US'),
   };
 
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function dateText(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
+    return m ? Number(m[3]) + ' ' + MONTHS[Number(m[2]) - 1] + ' ' + m[1] : String(iso);
+  }
+
+  // {ref_date}, {first_date}, {since_year} and {since} in config texts: the
+  // dates come from the not-assigned file, so until it has loaded (or if it
+  // fails) a plain phrase stands in for each
+  function tokens() {
+    const na = notAssigned;
+    return {
+      ref_date: na && na.refDate ? dateText(na.refDate) : 'the reference date',
+      first_date: na && na.firstDate ? dateText(na.firstDate) : 'the first date',
+      since_year: na && na.sinceYear ? String(na.sinceYear) : 'the first year',
+      since: na && na.sinceYear ? String(na.sinceYear) : 'the first year',
+    };
+  }
+  const fill = (text) => text.replace(/\{(ref_date|first_date|since_year|since)\}/g, (_, k) => tokens()[k]);
+
   const bandById = (id) => C.bands.find((b) => b.id === id);
   const metricById = (id) => C.metrics.find((m) => m.id === id);
-  const scaleById = (id) => C.scales.find((s) => s.id === id);
+  const metricColumn = (metric, band) =>
+    (metric.kind === 'band' ? metric.columnTemplate.replace('{band}', band.suffix) : metric.column);
+  // A value in a town's attributes; null when the tile leaves it out (the lake has NULL)
+  const valueOf = (props, col) => (props[col] === undefined || props[col] === null ? null : Number(props[col]));
 
   // -------------------------------------------- tile attributes (no geometry)
-  // The class breaks must come from every subbasin, not only the ones on screen,
-  // so the huc12 tiles at the lowest zoom are read once and their attributes
+  // The class breaks must come from every town, not only the ones on screen,
+  // so the towns tiles at the lowest zoom are read once and their attributes
   // decoded. This is a minimal Mapbox Vector Tile reader: it reads layer names,
   // keys, values and each feature's tags, and skips the geometry.
   function Reader(buf) { this.buf = buf; this.pos = 0; }
@@ -141,6 +175,7 @@
     return out;
   }
 
+
   function tileRange(header, z) {
     const n = Math.pow(2, z);
     const clamp = (v) => Math.min(n - 1, Math.max(0, v));
@@ -152,7 +187,7 @@
     return { x0: xOf(header.minLon), x1: xOf(header.maxLon), y0: yOf(header.maxLat), y1: yOf(header.minLat) };
   }
 
-  async function loadSubbasins(pm, layerName) {
+  async function loadTowns(pm, layerName) {
     const header = await pm.getHeader();
     const z = Math.max(header.minZoom, C.choropleth.statsZoom);
     const range = tileRange(header, z);
@@ -162,19 +197,30 @@
         jobs.push(pm.getZxy(z, x, y).then((tile) => (tile ? decodeTileAttributes(tile.data, layerName) : [])));
       }
     }
-    const bySubbasin = new Map();
+    const byTown = new Map();
     for (const props of (await Promise.all(jobs)).flat()) {
-      if (!bySubbasin.has(props.huc12)) bySubbasin.set(props.huc12, props);
+      if (!byTown.has(props.unit_id)) byTown.set(props.unit_id, props);
     }
-    if (!bySubbasin.size) throw new Error('No subbasin attributes found in ' + C.sources.huc12.url);
-    return bySubbasin;
+    if (!byTown.size) throw new Error('No town attributes found in ' + C.sources.towns.url);
+    return byTown;
+  }
+
+  async function loadNotAssigned() {
+    const response = await fetch(C.notAssigned.url);
+    if (!response.ok) throw new Error(C.notAssigned.url + ': HTTP ' + response.status);
+    const rows = await response.json();
+    const sum = (key) => rows.reduce((s, r) => s + (Number(r[key]) || 0), 0);
+    notAssigned = {
+      rows,
+      claims_all: sum('claims_all'), paid_all: sum('paid_all'),
+      policies_first: sum('policies_first'), policies_ref: sum('policies_ref'),
+      refDate: rows.length ? rows[0].ref_date : null,
+      firstDate: rows.length ? rows[0].first_date : null,
+      sinceYear: rows.length ? rows[0].since_year : null,
+    };
   }
 
   // ------------------------------------------------------ values and classes
-  const column = (part, suffix) => part + '_' + suffix;
-  const bandValue = (props, band, suffix) =>
-    band.parts.reduce((sum, part) => sum + (Number(props[column(part, suffix)]) || 0), 0);
-
   function quantile(sorted, q) {
     const idx = (sorted.length - 1) * q;
     const lo = Math.floor(idx), hi = Math.ceil(idx);
@@ -206,45 +252,53 @@
     return Array.from({ length: k }, (_, j) => palette[Math.round(j * (palette.length - 1) / (k - 1))]);
   }
 
+  // The classes of a measure: the breaks and the colors (and, for a fixed
+  // measure, the labels). Quantile breaks of a band measure come from the
+  // basis band, so the three bands share colors for the same amount.
+  function classesFor(metric) {
+    const ch = C.choropleth;
+    if (metric.method === 'fixed') {
+      return { breaks: metric.breaks, colors: metric.palette || ch.palette, labels: metric.labels };
+    }
+    const band = metric.kind === 'band' ? bandById(ch.basisBand) : null;
+    const col = metricColumn(metric, band);
+    const values = Array.from(towns.values()).map((p) => valueOf(p, col)).filter((v) => v !== null);
+    const breaks = computeBreaks(values, ch.classes, metric.format);
+    return { breaks, colors: pickColors(ch.palette, breaks.length + 1), labels: null };
+  }
+
   // ------------------------------------------------------------ expressions
-  const sumExpression = (columns) => {
-    const terms = columns.map((c) => ['to-number', ['get', c], 0]);
-    return terms.length === 1 ? terms[0] : ['+'].concat(terms);
-  };
-
-  function fillColorExpression(valueExpr, breaks, colors) {
-    const classed = breaks.length
-      ? ['step', valueExpr, colors[0]].concat(breaks.flatMap((b, i) => [b, colors[i + 1]]))
-      : colors[0];
-    return ['case', ['<=', valueExpr, 0], C.choropleth.noneColor, classed];
+  // A town with no value (the column is left out of its tile) is grey, hatched
+  // when the measure has a "missing" text; 0 is "None" when the measure says so.
+  function colorExpression(metric, col, cls) {
+    const ch = C.choropleth;
+    const v = ['to-number', ['get', col], 0];
+    const classed = cls.breaks.length
+      ? ['step', v, cls.colors[0]].concat(cls.breaks.flatMap((b, i) => [b, cls.colors[i + 1]]))
+      : cls.colors[0];
+    const missing = metric.missing ? ch.noValueColor : ch.noneColor;
+    const body = metric.zeroIsNone ? ['case', ['<=', v, 0], ch.noneColor, classed] : classed;
+    return ['case', ['!', ['has', col]], missing, body];
   }
 
-  function gapFilter(band) {
-    const g = C.gaugeGap;
-    return ['all',
-      ['>', sumExpression(band.parts.map((p) => column(p, g.countColumn))), 0],
-      ['==', ['to-number', ['get', g.gaugeColumn], 0], 0]];
-  }
+  const hatchFilter = (metric, col) =>
+    (metric.missing ? ['!', ['has', col]] : ['==', ['get', 'unit_id'], '']);
 
   // ------------------------------------------------------------------ icons
-  function drawIcon(shape, color) {
-    const size = 48, c = size / 2;
+  // The pattern drawn over a town with no value: diagonal lines, seamless
+  function drawHatch(h) {
+    const s = h.size;
     const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = size;
+    canvas.width = canvas.height = s;
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = color;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = h.color;
+    ctx.lineWidth = h.width;
     ctx.beginPath();
-    if (shape === 'diamond') {
-      const r = 19;
-      ctx.moveTo(c, c - r); ctx.lineTo(c + r, c); ctx.lineTo(c, c + r); ctx.lineTo(c - r, c); ctx.closePath();
-    } else {
-      ctx.arc(c, c, 16, 0, Math.PI * 2);
-    }
-    ctx.fill();
+    ctx.moveTo(0, s); ctx.lineTo(s, 0);
+    ctx.moveTo(-s / 2, s / 2); ctx.lineTo(s / 2, -s / 2);
+    ctx.moveTo(s / 2, s * 1.5); ctx.lineTo(s * 1.5, s / 2);
     ctx.stroke();
-    return ctx.getImageData(0, 0, size, size);
+    return ctx.getImageData(0, 0, s, s);
   }
 
   // ------------------------------------------------------------------ layers
@@ -270,27 +324,31 @@
     for (const id of Object.keys(C.sources)) {
       map.addSource(id, { type: 'vector', url: 'pmtiles://' + sourceUrls[id] });
     }
-    for (const icon of C.icons) map.addImage(icon.name, drawIcon(icon.shape, icon.color), { pixelRatio: 2 });
+    map.addImage('hatch', drawHatch(C.choropleth.hatch), { pixelRatio: 2 });
 
     const before = firstLabelLayerId();
     const ch = C.choropleth;
-    map.addLayer({
-      id: 'huc12-fill', type: 'fill', source: ch.source, 'source-layer': C.sources[ch.source].layer,
+    const src = { source: ch.source, 'source-layer': C.sources[ch.source].layer };
+    map.addLayer(Object.assign({
+      id: 'towns-fill', type: 'fill',
       paint: { 'fill-color': ch.noneColor, 'fill-opacity': ch.fillOpacity },
-    }, before);
-    map.addLayer({
-      id: 'huc12-casing', type: 'line', source: ch.source, 'source-layer': C.sources[ch.source].layer,
-      layout: { 'line-join': 'round' },
+    }, src), before);
+    map.addLayer(Object.assign({
+      id: 'towns-hatch', type: 'fill',
+      filter: ['==', ['get', 'unit_id'], ''],
+      paint: { 'fill-pattern': 'hatch', 'fill-opacity': ch.fillOpacity },
+    }, src), before);
+    map.addLayer(Object.assign({
+      id: 'towns-casing', type: 'line', layout: { 'line-join': 'round' },
       paint: { 'line-color': ch.outline.casing.color, 'line-width': ch.outline.casing.width, 'line-opacity': ch.outline.casing.opacity },
-    }, before);
-    map.addLayer({
-      id: 'huc12-outline', type: 'line', source: ch.source, 'source-layer': C.sources[ch.source].layer,
-      layout: { 'line-join': 'round' },
+    }, src), before);
+    map.addLayer(Object.assign({
+      id: 'towns-outline', type: 'line', layout: { 'line-join': 'round' },
       paint: { 'line-color': ch.outline.line.color, 'line-width': ch.outline.line.width, 'line-opacity': ch.outline.line.opacity },
-    }, before);
+    }, src), before);
 
-    C.overlays.filter((o) => !o.aboveGap).forEach((o) => addOverlay(o, before));
-    // The area-of-interest outline: above the subbasins and the flood zones, below the labels
+    C.overlays.filter((o) => !o.aboveSelected).forEach((o) => addOverlay(o, before));
+    // The area-of-interest outline: above the towns and the flood zones, below the labels
     const aoi = C.aoiOutline;
     map.addLayer({
       id: 'aoi-outline', type: 'line', source: aoi.source, 'source-layer': C.sources[aoi.source].layer,
@@ -301,33 +359,26 @@
         'line-width': ['interpolate', ['linear'], ['zoom']].concat(aoi.width.flat()),
       },
     }, before);
-    map.addLayer({
-      id: 'huc12-gap', type: 'line', source: ch.source, 'source-layer': C.sources[ch.source].layer,
-      filter: gapFilter(bandById(state.band)),
-      layout: { 'line-join': 'round' },
-      paint: { 'line-color': C.gaugeGap.color, 'line-width': C.gaugeGap.width, 'line-dasharray': C.gaugeGap.dash },
-    }, before);
-    map.addLayer({
-      id: 'huc12-selected', type: 'line', source: ch.source, 'source-layer': C.sources[ch.source].layer,
-      filter: ['==', ['get', 'huc12'], ''],
+    map.addLayer(Object.assign({
+      id: 'towns-selected', type: 'line',
+      filter: ['==', ['get', 'unit_id'], ''],
       layout: { 'line-join': 'round' },
       paint: { 'line-color': P.selection.color, 'line-width': P.selection.width, 'line-opacity': P.selection.opacity },
-    }, before);
-    C.overlays.filter((o) => o.aboveGap).forEach((o) => addOverlay(o, before));
+    }, src), before);
+    C.overlays.filter((o) => o.aboveSelected).forEach((o) => addOverlay(o, before));
   }
 
   // ---------------------------------------------------------------- controls
   // Click a feature of an overlay that has a popup: the text comes from the
   // builder named in config.js. Built with text nodes, never HTML strings.
   function addPopups() {
-    // Topmost overlay first: the ones drawn above the gap outline, then the rest
+    // Topmost overlay first: the ones drawn above the selected-town outline, then the rest
     const ordered = C.overlays.filter((o) => o.popup)
-      .sort((a, b) => Number(!!b.aboveGap) - Number(!!a.aboveGap));
+      .sort((a, b) => Number(!!b.aboveSelected) - Number(!!a.aboveSelected));
     const clickable = (o) => o.layers
       .filter((l) => ['fill', 'circle', 'symbol'].includes(l.type)).map((l) => l.id);
-    const ctx = { subbasinName: (code) => (subbasins.get(code) || {}).name };
 
-    // A small box around the click, so a tap can hit a gauge icon or a point
+    // A small box around the click, so a tap can hit a point
     const hit = (point, o) => {
       const big = o.layers.some((l) => l.type !== 'fill');
       const r = big ? 8 : 0;
@@ -337,7 +388,7 @@
     };
 
     map.on('mousemove', (e) => {
-      const over = ordered.some((o) => hit(e.point, o).length) || map.queryRenderedFeatures(e.point, { layers: ['huc12-fill'] }).length;
+      const over = ordered.some((o) => hit(e.point, o).length) || map.queryRenderedFeatures(e.point, { layers: ['towns-fill'] }).length;
       map.getCanvas().style.cursor = over ? 'pointer' : '';
     });
     map.on('click', (e) => {
@@ -345,7 +396,7 @@
         const features = hit(e.point, overlay);
         if (!features.length) continue;
         const builder = C[overlay.popup];
-        const { title, lines } = builder.rows(features[0].properties, FORMATS_FULL, ctx);
+        const { title, lines } = builder.rows(features[0].properties, FORMATS_FULL);
         const box = document.createElement('div');
         box.className = 'popup';
         const h = document.createElement('p');
@@ -379,9 +430,28 @@
         const where = features[0].geometry && features[0].geometry.type === 'Point'
           ? features[0].geometry.coordinates : e.lngLat;
         new maplibregl.Popup({ maxWidth: '300px' }).setLngLat(where).setDOMContent(box).addTo(map);
-        return;   // the topmost overlay wins; the subbasin panel stays as it is
+        return;   // the topmost overlay wins; the town panel stays as it is
       }
     });
+  }
+
+  // The Measure list, grouped. Built again once the dates have loaded, because
+  // a label can carry the first year of the claims window.
+  function renderMetricSelect() {
+    const select = $('metric-select');
+    select.replaceChildren();
+    for (const key of Object.keys(C.groups)) {
+      const group = document.createElement('optgroup');
+      group.label = C.groups[key];
+      for (const metric of C.metrics.filter((m) => m.group === key)) {
+        const opt = document.createElement('option');
+        opt.value = metric.id;
+        opt.textContent = fill(metric.label);
+        group.appendChild(opt);
+      }
+      select.appendChild(group);
+    }
+    select.value = state.metric;
   }
 
   function buildControls() {
@@ -394,18 +464,11 @@
       btn.addEventListener('click', () => { state.band = band.id; update(); });
       bandBox.appendChild(btn);
     }
-    $('band-hint').textContent = C.bandHint;
 
     buildBasemapControl();
 
-    const select = $('metric-select');
-    for (const metric of C.metrics) {
-      const opt = document.createElement('option');
-      opt.value = metric.id;
-      opt.textContent = metric.label;
-      select.appendChild(opt);
-    }
-    select.addEventListener('change', () => { state.metric = select.value; update(); });
+    renderMetricSelect();
+    $('metric-select').addEventListener('change', () => { state.metric = $('metric-select').value; update(); });
 
     const toggles = $('layer-toggles');
     for (const overlay of C.overlays) {
@@ -569,28 +632,46 @@
     map.setLayoutProperty('imagery', 'visibility', imagery ? 'visible' : 'none');
     noteEl.hidden = !imagery;
     const f = C.choropleth.fade;
-    const full = imagery ? BM.imagery.subbasinFillOpacity : C.choropleth.fillOpacity;
-    map.setPaintProperty('huc12-fill', 'fill-opacity',
-      ['interpolate', ['linear'], ['zoom'], f.fullUntil, full, f.noneBy, 0]);
+    const full = imagery ? BM.imagery.fillOpacity : C.choropleth.fillOpacity;
+    for (const id of ['towns-fill', 'towns-hatch']) {
+      map.setPaintProperty(id, 'fill-opacity',
+        ['interpolate', ['linear'], ['zoom'], f.fullUntil, full, f.noneBy, 0]);
+    }
   }
 
   // ------------------------------------------------------------------- about
-  function buildAbout() {
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  // The dialog body is built from config.js each time the dates arrive, so its
+  // {ref_date} and the per-county lines are the data's, never typed
+  function renderAbout() {
     const A = C.about;
-    const dialog = $('about');
-    $('about-btn').textContent = A.button;
-    $('about-title').textContent = A.title;
-    $('about-close').textContent = A.closeText;
-    $('about-close').setAttribute('aria-label', A.closeLabel);
     const body = $('about-body');
+    body.replaceChildren();
     for (const s of A.sections) {
-      const h = document.createElement('h3');
-      h.textContent = s.heading;
-      body.appendChild(h);
-      for (const text of s.paragraphs) {
-        const p = document.createElement('p');
-        p.textContent = text;
-        body.appendChild(p);
+      body.appendChild(el('h3', null, s.heading));
+      for (const text of s.paragraphs) body.appendChild(el('p', null, fill(text)));
+      if (s.perCounty) {
+        if (notAssigned && notAssigned.rows.length) {
+          const ul = el('ul');
+          for (const r of notAssigned.rows) {
+            const line = fill(s.perCounty)
+              .replace('{name}', r.unit_name)
+              .replace('{claims_all}', FORMATS.int(r.claims_all))
+              .replace('{paid_all}', FORMATS.usd(r.paid_all))
+              .replace('{policies_first}', FORMATS.int(r.policies_first))
+              .replace('{policies_ref}', FORMATS.int(r.policies_ref));
+            ul.appendChild(el('li', null, line));
+          }
+          body.appendChild(ul);
+        } else if (notAssignedFailed) {
+          body.appendChild(el('p', null, C.ranking.notAssignedFailed));
+        }
       }
       if (s.links) {
         const ul = document.createElement('ul');
@@ -607,41 +688,34 @@
         body.appendChild(ul);
       }
     }
+  }
+
+  function buildAbout() {
+    const A = C.about;
+    const dialog = $('about');
+    $('about-btn').textContent = A.button;
+    $('about-title').textContent = A.title;
+    $('about-close').textContent = A.closeText;
+    $('about-close').setAttribute('aria-label', A.closeLabel);
+    renderAbout();
     $('about-btn').addEventListener('click', () => dialog.showModal());
     $('about-close').addEventListener('click', () => dialog.close());
     // A click on the dimmed backdrop closes it too
     dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
   }
 
-  // ---------------------------------------------------------- subbasin panel
-  // Click a subbasin: its name, facts, the table of the four bands and the
-  // vulnerable occupancies in the chosen band. All text is in config.js
-  // (subbasinPanel); DOM nodes are built with textContent, never HTML strings.
-  const P = C.subbasinPanel;
-  let selected = null;           // huc12 code of the selected subbasin
-  let occupancy = null;          // Map: huc12 code -> rows of huc12_occupancy.json (null until loaded)
-  let occupancyFailed = false;
+  // ------------------------------------------------------------- town panel
+  // Click a town: its name, facts, the table of the three bands, the selected
+  // band as a share of the town, and the insurance and claims sections. All
+  // text is in config.js (townPanel); DOM nodes are built with textContent,
+  // never HTML strings.
+  const P = C.townPanel;
+  let selected = null;           // unit_id of the selected town
   const isPhone = () => window.matchMedia(P.phoneMedia).matches;
-
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== undefined) node.textContent = text;
-    return node;
-  }
-
-  function factValue(fact, raw) {
-    const n = Number(raw) || 0;
-    if (!fact.units) return FORMATS.int(n);
-    const digits = fact.digits === undefined ? 0 : fact.digits;
-    const parts = fact.units.map((u) => (n * u.factor).toLocaleString('en-US',
-      { minimumFractionDigits: digits, maximumFractionDigits: digits }) + ' ' + u.suffix);
-    return parts[0] + (parts.length > 1 ? ' (' + parts.slice(1).join(', ') + ')' : '');
-  }
 
   function renderBandTable(props, band) {
     const T = P.bands;
-    const table = $('subbasin-bands');
+    const table = $('town-bands');
     table.replaceChildren();
     table.appendChild(el('caption', 'sr-only', T.caption));
     const head = el('tr');
@@ -654,144 +728,128 @@
     for (const b of C.bands) {
       const row = el('tr', b.id === band.id ? 'is-selected' : '');
       const th = Object.assign(el('th', null), { scope: 'row' });
-      const pick = el('button', 'sb-band', b.shortLabel || b.label);
+      const pick = el('button', 'tp-band', b.shortLabel || b.label);
       pick.type = 'button';
       pick.dataset.band = b.id;
       pick.setAttribute('aria-pressed', String(b.id === band.id));
       pick.addEventListener('click', () => {
         state.band = b.id;
         update();
-        document.querySelector('#subbasin-bands button[data-band="' + b.id + '"]').focus();
+        document.querySelector('#town-bands button[data-band="' + b.id + '"]').focus();
       });
       th.appendChild(pick);
       if (b.id === band.id) row.setAttribute('aria-current', 'true');
       row.appendChild(th);
       for (const col of T.columns) {
-        const metric = metricById(col.metric);
-        row.appendChild(el('td', 'num', FORMATS[metric.format](bandValue(props, b, metric.suffix))));
+        row.appendChild(el('td', 'num', FORMATS[col.format](valueOf(props, col.measure + '_' + b.suffix) || 0)));
       }
       body.appendChild(row);
     }
     table.appendChild(body);
-    $('subbasin-bands-hint').textContent = T.rowHint;
+    $('town-bands-hint').textContent = T.rowHint;
   }
 
-  // Totals per occupancy group for one subbasin and the parts of one band
-  function occupancyTotals(code, band) {
-    const O = P.occupancy, F = O.fields;
-    const wanted = band.parts.map((part) => O.bandValues[part]);
-    const rows = (occupancy.get(code) || []).filter((r) => wanted.includes(r[F.band]));
-    return O.groups.map((g) => {
-      const mine = rows.filter((r) => r[F.group] === g.id);
-      const sum = (key) => mine.reduce((s, r) => s + (Number(r[F[key]]) || 0), 0);
-      return { label: g.label, structures: sum('structures'),
-        nightUnder: sum('nightUnder'), nightOver: sum('nightOver'),
-        dayUnder: sum('dayUnder'), dayOver: sum('dayOver') };
-    });
+  function renderShares(props, band) {
+    const S = P.shares;
+    $('town-shares-heading').textContent = S.heading.replace('{band}', band.label);
+    const dl = $('town-shares');
+    dl.replaceChildren();
+    for (const r of S.rows) {
+      const share = valueOf(props, r.measure + '_' + band.suffix + '_share');
+      const total = valueOf(props, r.total);
+      const text = share === null ? S.none : FORMATS.pct1(share) + (total === null ? '' : ' of ' + FORMATS[r.format](total));
+      const row = el('div');
+      row.append(el('dt', null, r.label), el('dd', null, text));
+      dl.appendChild(row);
+    }
+    const o = S.over65;
+    const old = valueOf(props, o.measure + '_' + band.suffix);
+    const row = el('div');
+    row.append(el('dt', null, o.label), el('dd', null, old === null ? S.none : FORMATS[o.format](old)));
+    dl.appendChild(row);
+    $('town-shares-note').textContent = S.note;
   }
 
-  function renderOccupancy(code, band) {
-    const O = P.occupancy;
-    const box = $('subbasin-occ');
+  function renderSections(props) {
+    const box = $('town-sections');
     box.replaceChildren();
-    $('subbasin-occ-heading').textContent = O.heading.replace('{band}', band.shortLabel || band.label);
-    if (occupancyFailed) { box.appendChild(el('p', 'sb-note', O.loadError)); return; }
-    if (!occupancy) { box.appendChild(el('p', 'sb-note', O.loading)); return; }
-    const totals = occupancyTotals(code, band);
-    if (!totals.some((t) => t.structures > 0)) { box.appendChild(el('p', 'sb-note', O.noneText)); return; }
-
-    const table = el('table', 'sb-table');
-    table.appendChild(el('caption', 'sr-only', O.caption));
-    const head = el('tr');
-    for (const [text, cls] of [[O.typeColumn, null], [O.structuresColumn, 'num'], [O.nightColumn, 'num'], [O.dayColumn, 'num']]) {
-      head.appendChild(Object.assign(el('th', cls, text), { scope: 'col' }));
+    const t = tokens();
+    const x = { refDate: t.ref_date, firstDate: t.first_date, sinceYear: t.since_year };
+    for (const s of P.sections) {
+      box.appendChild(el('h3', 'tp-h3', s.heading));
+      const dl = el('dl', 'tp-facts');
+      for (const [label, value] of s.rows(props, FORMATS, x)) {
+        const row = el('div');
+        row.append(el('dt', null, label), el('dd', null, value));
+        dl.appendChild(row);
+      }
+      box.appendChild(dl);
+      for (const note of s.notes) box.appendChild(el('p', 'tp-note', note));
     }
-    table.appendChild(el('thead')).appendChild(head);
-    const body = el('tbody');
-    const pair = (a, b, has) => (has ? FORMATS.int(a) + ' / ' + FORMATS.int(b) : O.noneCell);
-    for (const t of totals) {
-      const has = t.structures > 0;
-      const row = el('tr');
-      row.appendChild(Object.assign(el('th', null, t.label), { scope: 'row' }));
-      row.appendChild(el('td', 'num', FORMATS.int(t.structures)));
-      row.appendChild(el('td', 'num', pair(t.nightUnder, t.nightOver, has)));
-      row.appendChild(el('td', 'num', pair(t.dayUnder, t.dayOver, has)));
-      body.appendChild(row);
-    }
-    table.appendChild(body);
-    const scroll = el('div', 'sb-scroll');
-    scroll.appendChild(table);
-    box.append(scroll, el('p', 'sb-note', O.ageKey));
   }
 
-  function renderSubbasin() {
+  function renderTown() {
     markRanking();
-    const section = $('subbasin');
-    const props = selected && subbasins.get(selected);
-    $('subbasin-empty').textContent = P.emptyHint;
-    $('subbasin-close').textContent = P.closeText;
-    $('subbasin-close').setAttribute('aria-label', P.closeLabel);
+    const section = $('town');
+    const props = selected && towns.get(selected);
+    $('town-empty').textContent = P.emptyHint;
+    $('town-close').textContent = P.closeText;
+    $('town-close').setAttribute('aria-label', P.closeLabel);
     if (!props) {
       section.dataset.state = 'empty';
-      $('subbasin-empty').hidden = false;
-      $('subbasin-detail').hidden = true;
+      $('town-empty').hidden = false;
+      $('town-detail').hidden = true;
       return;
     }
     const band = bandById(state.band);
     section.dataset.state = 'open';
-    $('subbasin-empty').hidden = true;
-    $('subbasin-detail').hidden = false;
+    $('town-empty').hidden = true;
+    $('town-detail').hidden = false;
 
-    $('subbasin-title').textContent = props.name || props.huc12;
-    $('subbasin-code').textContent = P.codeLabel + ' ' + props.huc12;
+    $('town-title').textContent = props.unit_name || props.unit_id;
+    $('town-sub').textContent = P.kindNotes[props.unit_kind] || '';
 
-    const facts = $('subbasin-facts');
+    const facts = $('town-facts');
     facts.replaceChildren();
     for (const fact of P.facts) {
       if (props[fact.column] === undefined || props[fact.column] === null) continue;
       const row = el('div');
-      row.append(el('dt', null, fact.label), el('dd', null, factValue(fact, props[fact.column])));
+      row.append(el('dt', null, fact.label), el('dd', null, FORMATS[fact.format](props[fact.column])));
       facts.appendChild(row);
     }
 
-    const g = C.gaugeGap;
-    const gap = $('subbasin-gap');
-    const hasGap = bandValue(props, band, g.countColumn) > 0 && (Number(props[g.gaugeColumn]) || 0) === 0;
-    gap.hidden = !hasGap;
-    gap.textContent = hasGap ? P.gapMark.replace('{band}', band.shortLabel || band.label) : '';
-    gap.style.setProperty('--gap-color', g.color);
-
-    $('subbasin-bands-heading').textContent = P.bands.heading;
+    $('town-bands-heading').textContent = P.bands.heading;
     renderBandTable(props, band);
-    renderOccupancy(props.huc12, band);
+    renderShares(props, band);
+    renderSections(props);
   }
 
   // fromList: chosen in the ranked list, so keep the keyboard focus there and
-  // bring the whole subbasin into view
-  function selectSubbasin(code, lngLat, fromList) {
-    if (!subbasins.has(code)) return;
-    selected = code;
-    map.setFilter('huc12-selected', ['==', ['get', 'huc12'], code]);
-    renderSubbasin();
-    if (!fromList) $('subbasin-title').focus();
+  // bring the whole town into view
+  function selectTown(id, lngLat, fromList) {
+    if (!towns.has(id)) return;
+    selected = id;
+    map.setFilter('towns-selected', ['==', ['get', 'unit_id'], id]);
+    renderTown();
+    if (!fromList) $('town-title').focus();
     // On a phone the sheet covers the lower part of the map: pad by the part that overlaps
     const overlap = isPhone()
-      ? Math.max(0, $('map').getBoundingClientRect().bottom - $('subbasin').getBoundingClientRect().top) : 0;
+      ? Math.max(0, $('map').getBoundingClientRect().bottom - $('town').getBoundingClientRect().top) : 0;
     const pad = { bottom: overlap };
     if (fromList) {
-      const b = subbasinBounds(code);
-      if (b) map.fitBounds(b, { padding: { top: 40, left: 40, right: 40, bottom: 40 + overlap }, duration: 400, maxZoom: 11 });
+      const b = townBounds(id);
+      if (b) map.fitBounds(b, { padding: { top: 40, left: 40, right: 40, bottom: 40 + overlap }, duration: 400, maxZoom: 12 });
     } else if (lngLat && isPhone()) {
       // On a phone the sheet covers the bottom of the map: keep the clicked spot in view
       map.easeTo({ center: lngLat, padding: pad, duration: 300 });
     }
   }
 
-  // Bounds of a subbasin from the huc12 tiles already loaded (zoom 7 covers the area)
-  function subbasinBounds(code) {
+  // Bounds of a town from the tiles already loaded (zoom 7 covers the area)
+  function townBounds(id) {
     const ch = C.choropleth;
     const feats = map.querySourceFeatures(ch.source, {
-      sourceLayer: C.sources[ch.source].layer, filter: ['==', ['get', 'huc12'], code] });
+      sourceLayer: C.sources[ch.source].layer, filter: ['==', ['get', 'unit_id'], id] });
     let b = null;
     const walk = (c) => {
       if (typeof c[0] === 'number') {
@@ -808,83 +866,90 @@
     const R = C.ranking;
     const band = bandById(state.band);
     const metric = metricById(state.metric);
-    const fill = (s) => s.replace('{metric}', metric.label.toLowerCase()).replace('{band}', band.shortLabel || band.label);
+    const col = metricColumn(metric, band);
+    const name = fill(metric.label);
+    const bandText = metric.kind === 'band' ? ', ' + band.label : '';
+    const text = (s) => s.replace('{metric}', name).replace('{band}', bandText);
     $('ranking-summary').textContent = R.heading;
-    $('ranking-intro').textContent = fill(R.intro);
+    $('ranking-intro').textContent = text(R.intro) + (metric.rank === 'asc' ? ' ' + R.introAsc : '');
 
-    const g = C.gaugeGap;
-    const rows = Array.from(subbasins.values())
-      .map((p) => ({ p, v: bandValue(p, band, metric.suffix) }))
-      .filter((r) => r.v > 0)
-      .sort((a, b) => b.v - a.v || String(a.p.name).localeCompare(String(b.p.name)));
-    $('ranking-count').textContent = rows.length ? R.count.replace('{n}', rows.length) : R.empty;
+    const rows = Array.from(towns.values()).map((p) => ({ p, v: valueOf(p, col) }));
+    const byName = (a, b) => String(a.p.unit_name).localeCompare(String(b.p.unit_name));
+    const sign = metric.rank === 'asc' ? 1 : -1;
+    const ranked = rows.filter((r) => r.v !== null && (!metric.zeroIsNone || r.v > 0))
+      .sort((a, b) => sign * (a.v - b.v) || byName(a, b));
+    const notShown = metric.missing ? rows.filter((r) => r.v === null).sort(byName) : [];
+    $('ranking-count').textContent = !ranked.length ? R.empty
+      : (metric.kind === 'band' ? R.count.replace('{n}', ranked.length)
+        : R.countFixed.replace('{n}', ranked.length).replace('{total}', rows.length));
 
     const list = $('ranking-list');
-    list.setAttribute('aria-label', fill(R.listLabel));
-    list.hidden = !rows.length;
+    list.setAttribute('aria-label', text(R.listLabel));
+    list.hidden = !(ranked.length || notShown.length);
     list.replaceChildren();
-    rows.forEach((r, i) => {
+    const item = (r, rankText) => {
       const li = document.createElement('li');
       const btn = el('button', 'rk-item');
       btn.type = 'button';
-      btn.dataset.huc12 = r.p.huc12;
-      btn.append(el('span', 'rk-rank', String(i + 1) + '.'), el('span', 'rk-name', r.p.name || r.p.huc12),
-                 el('span', 'rk-value', FORMATS[metric.format](r.v)));
-      const gap = bandValue(r.p, band, g.countColumn) > 0 && (Number(r.p[g.gaugeColumn]) || 0) === 0;
-      if (gap) btn.appendChild(el('span', 'rk-tag', R.gapTag));
+      btn.dataset.unit = r.p.unit_id;
+      btn.append(el('span', 'rk-rank', rankText), el('span', 'rk-name', r.p.unit_name || r.p.unit_id),
+                 el('span', 'rk-value', r.v === null ? '\u2013' : FORMATS[metric.format](r.v)));
       btn.addEventListener('click', () => {
-        selectSubbasin(r.p.huc12, null, true);
-        $('ranking-announce').textContent = R.announce.replace('{name}', r.p.name || r.p.huc12);
+        selectTown(r.p.unit_id, null, true);
+        $('ranking-announce').textContent = R.announce.replace('{name}', r.p.unit_name || r.p.unit_id);
       });
       li.appendChild(btn);
-      list.appendChild(li);
-    });
+      return li;
+    };
+    ranked.forEach((r, i) => list.appendChild(item(r, String(i + 1) + '.')));
+    if (notShown.length) {
+      list.appendChild(el('li', 'rk-sub', R.notShown + ' (' + notShown.length + ')'));
+      notShown.forEach((r) => list.appendChild(item(r, '')));
+    }
+
+    const note = $('ranking-note');
+    if (notAssigned) {
+      note.textContent = fill(R.notAssigned)
+        .replace('{claims}', FORMATS.int(notAssigned.claims_all))
+        .replace('{paid}', FORMATS.usd(notAssigned.paid_all))
+        .replace('{policies_first}', FORMATS.int(notAssigned.policies_first))
+        .replace('{policies_ref}', FORMATS.int(notAssigned.policies_ref));
+    } else {
+      note.textContent = notAssignedFailed ? R.notAssignedFailed : '';
+    }
     markRanking();
   }
 
   function markRanking() {
     document.querySelectorAll('#ranking-list .rk-item').forEach((b) => {
-      if (b.dataset.huc12 === selected) b.setAttribute('aria-current', 'true');
+      if (b.dataset.unit === selected) b.setAttribute('aria-current', 'true');
       else b.removeAttribute('aria-current');
     });
   }
 
-  function clearSubbasin() {
+  function clearTown() {
     if (!selected) return;
     selected = null;
-    map.setFilter('huc12-selected', ['==', ['get', 'huc12'], '']);
-    renderSubbasin();
+    map.setFilter('towns-selected', ['==', ['get', 'unit_id'], '']);
+    renderTown();
     map.easeTo({ padding: { bottom: 0 }, duration: 300 });
   }
 
-  async function loadOccupancy() {
-    const O = P.occupancy;
-    const response = await fetch(O.url);
-    if (!response.ok) throw new Error(O.url + ': HTTP ' + response.status);
-    const byHuc = new Map();
-    for (const row of await response.json()) {
-      const key = row[O.fields.huc12];
-      if (!byHuc.has(key)) byHuc.set(key, []);
-      byHuc.get(key).push(row);
-    }
-    occupancy = byHuc;
-  }
-
-  function addSubbasinClick() {
+  function addTownClick() {
     // A click on a feature of an overlay with a popup (a building) opens that
     // popup and leaves the panel alone
     const popupLayers = C.overlays.filter((o) => o.popup)
       .flatMap((o) => o.layers.filter((l) => ['fill', 'circle', 'symbol'].includes(l.type)).map((l) => l.id));
-    map.on('click', 'huc12-fill', (e) => {
+    map.on('click', 'towns-fill', (e) => {
       const box = [[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]];
       const shown = popupLayers.filter((id) => map.getLayoutProperty(id, 'visibility') !== 'none');
       if (shown.length && map.queryRenderedFeatures(box, { layers: shown }).length) return;
       if (!e.features || !e.features.length) return;
-      selectSubbasin(e.features[0].properties.huc12, e.lngLat);
+      selectTown(e.features[0].properties.unit_id, e.lngLat);
     });
-    $('subbasin-close').addEventListener('click', clearSubbasin);
+    $('town-close').addEventListener('click', clearTown);
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !$('about').open) clearSubbasin();
+      if (e.key === 'Escape' && !$('about').open) clearTown();
     });
   }
 
@@ -894,7 +959,7 @@
     row.className = 'legend-row';
     const sym = document.createElement('span');
     sym.className = 'sym ' + (kind === 'swatch' ? '' : kind);
-    if (kind === 'dash' || kind === 'line') sym.style.borderTopColor = color;
+    if (kind === 'line') sym.style.borderTopColor = color;
     else sym.style.background = color;
     const label = document.createElement('span');
     label.textContent = text;
@@ -919,37 +984,36 @@
     return p;
   }
 
-  let current = null;   // the last computed classes, used by renderLegend
-
   function renderLegend() {
     const box = $('legend');
     box.replaceChildren();
     if (!current) return;
-    const { band, metric, scale, breaks, colors, nGap } = current;
+    const { band, metric, cls, nMissing } = current;
+    const ch = C.choropleth;
     const fmt = FORMATS[metric.format];
 
-    const choro = legendBlock(metric.label + ': ' + band.label);
-    choro.appendChild(legendRow('swatch', C.choropleth.noneColor, C.choropleth.noneLabel));
-    colors.forEach((color, i) => {
+    const choro = legendBlock(fill(metric.label) + (metric.kind === 'band' ? ': ' + band.label : ''));
+    if (metric.zeroIsNone) choro.appendChild(legendRow('swatch', ch.noneColor, ch.noneLabel));
+    cls.colors.forEach((color, i) => {
       let text;
-      if (!breaks.length) text = 'Any amount';
-      else if (i === 0) text = 'Under ' + fmt(breaks[0]);
-      else if (i === colors.length - 1) text = fmt(breaks[i - 1]) + ' or more';
-      else text = fmt(breaks[i - 1]) + ' to ' + fmt(breaks[i]);
+      if (cls.labels) text = cls.labels[i];
+      else if (!cls.breaks.length) text = 'Any amount';
+      else if (i === 0) text = 'Under ' + fmt(cls.breaks[0]);
+      else if (i === cls.colors.length - 1) text = fmt(cls.breaks[i - 1]) + ' or more';
+      else text = fmt(cls.breaks[i - 1]) + ' to ' + fmt(cls.breaks[i]);
       choro.appendChild(legendRow('swatch', color, text));
     });
-    choro.appendChild(legendNote(scale.legend));
-    if (metric.note) choro.appendChild(legendNote(metric.note));
+    if (metric.missing && nMissing > 0) {
+      choro.appendChild(legendRow('hatch', ch.noValueColor, metric.missing.replace('{n}', nMissing)));
+    }
+    if (metric.kind === 'band') choro.appendChild(legendNote(ch.scaleNote));
+    if (metric.note) choro.appendChild(legendNote(fill(metric.note)));
     box.appendChild(choro);
 
     const aoiBlock = document.createElement('div');
     aoiBlock.className = 'legend-block';
     aoiBlock.appendChild(legendRow('line', C.aoiOutline.color, C.aoiOutline.legend));
     box.appendChild(aoiBlock);
-
-    const gap = legendBlock(C.gaugeGap.label + (nGap === null ? '' : ' (' + nGap + ' subbasin' + (nGap === 1 ? '' : 's') + ')'));
-    gap.appendChild(legendRow('dash', C.gaugeGap.color, C.gaugeGap.description));
-    box.appendChild(gap);
 
     for (const overlay of C.overlays) {
       const on = document.querySelector('input[data-overlay="' + overlay.id + '"]').checked;
@@ -964,37 +1028,34 @@
   function update() {
     const band = bandById(state.band);
     const metric = metricById(state.metric);
+    const col = metricColumn(metric, band);
+    const cls = classesFor(metric);
 
-    const rows = Array.from(subbasins.values());
-    // Breaks come from the scale's basis band, so every band on the same scale
-    // gets the same breaks and colors for a given metric
-    const scale = scaleById(band.scale);
-    const basis = bandById(scale.basis);
-    const basisValues = rows.map((p) => bandValue(p, basis, metric.suffix));
-    const breaks = computeBreaks(basisValues, C.choropleth.classes, metric.format);
-    const colors = pickColors(C.choropleth.palette, breaks.length + 1);
-    const valueExpr = sumExpression(band.parts.map((p) => column(p, metric.suffix)));
+    map.setPaintProperty('towns-fill', 'fill-color', colorExpression(metric, col, cls));
+    map.setFilter('towns-hatch', hatchFilter(metric, col));
+    const nMissing = metric.missing
+      ? Array.from(towns.values()).filter((p) => valueOf(p, col) === null).length : 0;
 
-    map.setPaintProperty('huc12-fill', 'fill-color', fillColorExpression(valueExpr, breaks, colors));
-    map.setFilter('huc12-gap', gapFilter(band));
-
-    const g = C.gaugeGap;
-    const nGap = rows.filter((p) =>
-      bandValue(p, band, g.countColumn) > 0 && (Number(p[g.gaugeColumn]) || 0) === 0).length;
-
-    current = { band, metric, scale, breaks, colors, nGap };
+    current = { band, metric, cls, nMissing };
 
     document.querySelectorAll('#band-buttons button').forEach((btn) => {
       btn.setAttribute('aria-pressed', String(btn.dataset.band === state.band));
+      btn.disabled = metric.kind !== 'band';
     });
+    $('band-hint').textContent = metric.kind === 'band' ? C.bandHint : C.bandHintFixed;
     $('metric-select').value = state.metric;
     renderLegend();
     renderRanking();
-    renderSubbasin();
+    renderTown();
   }
 
   // ------------------------------------------------------------------- start
   async function start() {
+    document.title = C.page.title;
+    document.querySelector('.app-header h1').textContent = C.page.heading;
+    document.querySelector('.subtitle').textContent = C.page.subtitle;
+    $('map').setAttribute('aria-label', C.page.mapLabel);
+
     state.basemap = storedBasemap();
     buildControls();
 
@@ -1032,22 +1093,29 @@
 
     map.on('error', (e) => showError('Map error: ' + ((e.error && e.error.message) || 'unknown'), e.error));
 
-    // The occupancy table of the subbasin panel; a failure is shown, and the map goes on
-    loadOccupancy().then(renderSubbasin).catch((err) => {
-      occupancyFailed = true;
-      showError(P.occupancy.loadError + ' ' + err.message, err);
-      renderSubbasin();
+    // The records not placed in a town: a failure is shown, and the map goes on.
+    // The dates in the file label the policy and claims text, so the texts that
+    // carry them are drawn again once it has loaded.
+    const redraw = () => {
+      renderAbout();
+      renderMetricSelect();
+      if (current) { renderLegend(); renderRanking(); renderTown(); }
+    };
+    loadNotAssigned().then(redraw).catch((err) => {
+      notAssignedFailed = true;
+      showError('The records not placed in a town did not load: ' + err.message, err);
+      redraw();
     });
 
-    const subbasinsReady = loadSubbasins(files[C.choropleth.source], C.sources[C.choropleth.source].layer);
+    const townsReady = loadTowns(files[C.choropleth.source], C.sources[C.choropleth.source].layer);
     await new Promise((resolve) => map.on('load', resolve));
-    subbasins = await subbasinsReady;
+    towns = await townsReady;
 
     addImagery();
     addMapLayers(urls);
     applyBasemap();
     addPopups();
-    addSubbasinClick();
+    addTownClick();
     if (isPhone() && !C.ranking.openOnPhone) $('ranking').open = false;
     update();
 
@@ -1056,11 +1124,11 @@
       map, state,
       setBand: (id) => { state.band = id; update(); },
       setMetric: (id) => { state.metric = id; update(); },
-      selectSubbasin: (code) => selectSubbasin(code),
-      clearSubbasin,
+      selectTown: (id) => selectTown(id),
+      clearTown,
       selected: () => selected,
       current: () => current,
-      subbasinCount: () => subbasins.size,
+      townCount: () => towns.size,
     };
     document.body.dataset.ready = 'true';
   }

@@ -1,6 +1,6 @@
 ---
 name: 10-export-web-layers
-description: Export the lake's gold tables as web layers - PMTiles for the map layers, JSON for the occupancy table - from configs/_web.yaml with the card's tippecanoe settings, then report the verify lines (rows, features at max zoom, size against target). Use when the user says "export the web layers," "rebuild the map tiles," "export [layer] for the web," or after a gold table changed and the map should show it. One layer, or all, per task.
+description: Export the lake's gold tables as web layers - PMTiles for the map layers, JSON for the small tables - from configs/_web.yaml with the card's tippecanoe settings, then report the verify lines (rows, features at max zoom, size against target). Use when the user says "export the web layers," "rebuild the map tiles," "export [layer] for the web," or after a gold table changed and the map should show it. One layer, or all, per task.
 ---
 
 Written for this repo to run for any area of interest (Rhode Island is the worked example).
@@ -16,8 +16,9 @@ they change the config or the card, not this skill and not the output.
 
 The export works for any area of interest: the area is whatever the lake
 tables were built for (`configs/_aoi.yaml`). Rhode Island is the worked
-example: `huc12` is 76 rows, `flood_zones` 7,187, `gauges` 506,
-`structures` 360,549, `buildings` 397,288, `huc12_occupancy` 387.
+example: `towns` is 39 rows, `unit_not_assigned` 5, `flood_zones` 7,187,
+`structures` 360,549, `buildings` 397,288. (`huc12`, `huc12_occupancy` and
+`gauges` are still in the config but the map no longer uses them.)
 
 ## Steps
 

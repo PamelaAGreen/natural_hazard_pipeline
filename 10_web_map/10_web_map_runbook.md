@@ -2046,6 +2046,28 @@ workflow ran and succeeded.
 
 ---
 
+## Prompt 54 — Towns instead of subbasins
+
+```
+Propose how to add the towns, then: (1) transform 64 gets totals, shares and
+rates for the map; (2) export a towns layer (PMTiles, shares to one decimal)
+and the not-assigned JSON; (3) change the map to color towns, with a town
+panel and ranked list, remove the subbasin colors, panel, ranked list,
+gauge-gap outline and gauges from the map, and update the wording and docs.
+Serve it locally and wait for my word before anything is pushed.
+```
+
+**Should happen:** steps 1 and 2 were committed and pushed ("Transform 64:
+totals, shares and rates for the map", "Web export: towns layer"). Step 3 changed
+`web/js/config.js`, `web/js/app.js`, `web/index.html` and `web/css/style.css`:
+seven measures (four follow the flood band, three do not), three bands, a town
+panel, a ranked list with a "Not shown" group, hatching for towns with no value,
+and the records not placed in a town in About. `huc12.pmtiles`, `gauges.pmtiles`
+and `huc12_occupancy.json` left `web/data/`; their config entries, card sections
+and script cases stay. Not committed until the owner had looked at it locally.
+
+---
+
 ## Commits
 
 Everything from the card to the map, in order. Commits between the spatial joins

@@ -56,6 +56,7 @@ State: current (the structures × HUC12 join in transform 10)
 - Update 2026-11-10 → Contracts: the gate covers the eight silver tables only. lake.structures_master and lake.huc12_summary have no contract; their only check is the grain check, run by hand.
 - Not built: "a database server (PostGIS), a serving layer (tiles or an API), gold tables, cloud hosting or failure alerts, because nothing needs them yet. My focus is the analysis, not data engineering."
 - Update 2026-11-10 → Not built: two gold tables now exist (lake.structures_master and lake.huc12_summary). The database server, the serving layer, cloud hosting and failure alerts are still not built.
+- Update 2026-12-24 → The map's areas changed from subbasins to towns (Census county subdivisions): policies and claims come by county and tract, not by watershed. Four more gold tables feed it (`unit_flood_exposure`, `unit_nfip_claims`, `unit_nfip_policies`, `unit_flood_summary`). The subbasin and gauge layers left the map; their tables and exports stay in the pipeline.
 - Update 2026-12-23 → The tier: the serving layer is now built as a static web map (see "Serving the map" below). Five gold tables exist (`structures_master`, `huc12_summary`, `huc12_occupancy`, `buildings`, `aoi_outline`) and the gate covers ten silver tables. Cloud hosting is only the static map on GitHub Pages. The database server, an API and failure alerts are still not built.
 
 ## Serving the map
