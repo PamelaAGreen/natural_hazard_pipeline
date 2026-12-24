@@ -20,18 +20,23 @@
 --   example, with 44001, 44003, 44005, 44007 and 44009. The table is rebuilt
 --   by hand (config 17 is not in the nightly run), so after an AOI change,
 --   re-ingest it before this transform runs.
---   The name below is still copied by hand from the same file
---   (name: rhode_island): SQL cannot read the YAML.
 --
--- COLUMNS: name (configs/_aoi.yaml name), geometry (the union of the county
+-- NAME (design): taken from the lake, not typed. It is the state name in
+--   the counties table (STATE_NAME), lower case, spaces as underscores:
+--   'Rhode Island' gives 'rhode_island', the same text as name in
+--   configs/_aoi.yaml for the worked example. An AOI is one state or counties
+--   within one state, so every row has the same STATE_NAME and min() is that
+--   one value. SQL cannot read the YAML, so the name is derived, not read; if
+--   _aoi.yaml names the AOI something else, this name will differ from it.
+--
+-- COLUMNS: name (the state name from the counties table, see NAME), geometry (the union of the county
 --   polygons, as a MULTIPOLYGON, in the stored CRS; nothing is measured).
 --
--- SURVIVORSHIP: lake.silver_census_cb_counties supplies the geometry (the
---   Census Bureau cartographic boundary counties); configs/_aoi.yaml
---   supplies the name.
+-- SURVIVORSHIP: lake.silver_census_cb_counties supplies both the geometry and
+--   the name (the Census Bureau cartographic boundary counties).
 --
 -- USE: the AOI outline layer on the web map (configs/_web.yaml).
 CREATE OR REPLACE TABLE lake.aoi_outline AS
-SELECT 'rhode_island' AS name,
+SELECT lower(replace(min(STATE_NAME), ' ', '_')) AS name,
        ST_Multi(ST_CollectionExtract(ST_Union_Agg(geometry), 3)) AS geometry
 FROM lake.silver_census_cb_counties;
