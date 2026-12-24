@@ -13,12 +13,16 @@
 --   tracts only 125 of 12,214 points (1.0%) have none.
 --
 -- AOI COUNTIES (design, verbatim): a building is in the table when its FIPS
---   (the USA Structures county code) is one of the county_fips in
---   configs/_aoi.yaml. The five codes below are copied by hand from that
---   file (44001, 44003, 44005, 44007, 44009), as in_aoi is in transform 10.
---   Checked: this gives the same 397,288 buildings as intersecting the
---   county polygons in lake.silver_tiger_counties. One FIPS per building,
---   so a building is never two rows.
+--   (the USA Structures county code) is one of the AOI counties, read from
+--   lake.silver_tiger_counties. Config 06 fills that table with exactly the
+--   county_fips in configs/_aoi.yaml and the nightly run refreshes it, so
+--   nothing is typed here and the table follows the AOI; the county code in
+--   it is GEOID. This works for any AOI (a whole state, or a few counties).
+--   Rhode Island is the worked example: its five counties are 44001, 44003,
+--   44005, 44007 and 44009. Checked (2026-12-23, 2026-12-24): this gives the
+--   same 397,288 buildings as intersecting the county polygons in
+--   lake.silver_tiger_counties, and the same as the typed list it replaced.
+--   One FIPS per building, so a building is never two rows.
 --
 -- NSI LINK BY LOCATION (design, verbatim): from lake.structures_master, only
 --   in_aoi and NOT is_phantom points. Each point goes to the building it
@@ -135,7 +139,7 @@ WITH aoi_buildings AS (
   SELECT BUILD_ID AS build_id, OCC_CLS AS occ_cls, geometry, bbox,
          ST_Transform(geometry, 'EPSG:4326', 'EPSG:5070', always_xy := true) AS g
   FROM lake.silver_usa_structures
-  WHERE FIPS IN ('44001', '44003', '44005', '44007', '44009')
+  WHERE FIPS IN (SELECT GEOID FROM lake.silver_tiger_counties)
 ),
 nsi AS (
   SELECT fd_id, occtype, split_part(occtype, '-', 1) AS base,
