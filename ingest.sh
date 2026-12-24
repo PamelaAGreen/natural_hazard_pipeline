@@ -21,7 +21,7 @@
 set -e
 cd "$(dirname "$0")"
 
-LAYERS="overture_buildings fema_nfhl census_tracts usfs_wildfire tiger_counties usgs_gauge_locations usgs_gauge_series_catalog usgs_gauge_daily nfip_claims"
+LAYERS="overture_buildings fema_nfhl census_tracts usfs_wildfire tiger_counties usgs_gauge_locations usgs_gauge_series_catalog usgs_gauge_daily nfip_claims nfip_policies"
 RETRIES=2
 RETRY_WAIT="${INGEST_RETRY_WAIT:-1500}"   # seconds; 1500 = 25 minutes (override only to test)
 
